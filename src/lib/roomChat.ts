@@ -3091,8 +3091,9 @@ export async function uploadRoomVideo(
   return requireRoomSendMessage(body.message, roomId);
 }
 
-export async function roomMessagesAround(roomId: string, messageId: string): Promise<{ messages: RoomMessage[]; hasMore: boolean; hasMoreAfter: boolean; pinnedMessageIds: string[] }> {
-  const body = await call(`/rooms/${roomId}/messages?around=${encodeURIComponent(messageId)}`);
+export async function roomMessagesAround(roomId: string, messageId: string, options?: { compact?: boolean; signal?: AbortSignal }): Promise<{ messages: RoomMessage[]; hasMore: boolean; hasMoreAfter: boolean; pinnedMessageIds: string[] }> {
+  const path = `/rooms/${roomId}/messages?around=${encodeURIComponent(messageId)}${options?.compact ? '&aroundLimit=15' : ''}`;
+  const body = await call(path, { signal: options?.signal });
   return {
     messages: (body.messages as RoomMessage[]) ?? [],
     hasMore: body.hasMore === true,

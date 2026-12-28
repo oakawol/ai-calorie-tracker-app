@@ -57,3 +57,23 @@ export function createSharedGalleryWork() {
     close() { closed = true; pending.clear(); },
   };
 }
+
+
+// Start the bounded heavy-chat window a few rows before the selected
+// photo's actual bubble, even if it is a nonconsecutive member of an album.
+export function sharedGalleryJumpAnchor<T extends SharedGalleryPhoto>(
+  rows: readonly T[], messageId: string, keyOf: (item: T) => string,
+): T | null {
+  const targetIndex = rows.findIndex(item => item.id === messageId && !item.deleted && !item.queued);
+  if (targetIndex < 0) return null;
+  const target = rows[targetIndex]!;
+  const key = keyOf(target);
+  const first = key.startsWith('message-') ? targetIndex : rows.findIndex(item => keyOf(item) === key);
+  // A system stack can use another message's key. Never use a stack or
+  // album/batch as a leading context row: its bubble may start much earlier.
+  for (let i = Math.max(0, first - 8); i < first; i++) {
+    const row = rows[i]!;
+    if (!row.deleted && !row.queued && row.kind !== 'system' && keyOf(row).startsWith('message-')) return row;
+  }
+  return target;
+}

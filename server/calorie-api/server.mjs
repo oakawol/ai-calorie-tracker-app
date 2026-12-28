@@ -13347,11 +13347,14 @@ const server = http.createServer(async (req, res) => {
         if (/^[0-9a-f-]{36}$/i.test(around)) {
           const target = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE id = ? AND room_id = ? AND ${hiddenClause}`).get(around, roomId, user.id);
           if (!target) return json(res, 404, { error: 'Message not found.' });
-          const beforeRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} AND (created_at, rowid) <= (?, ?) ORDER BY created_at DESC, rowid DESC LIMIT 51`).all(roomId, user.id, target.created_at, target._seq);
-          const afterRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} AND (created_at, rowid) > (?, ?) ORDER BY created_at ASC, rowid ASC LIMIT 51`).all(roomId, user.id, target.created_at, target._seq);
-          const hasMoreBefore = beforeRows.length > 50;
-          const hasMoreAfter = afterRows.length > 50;
-          let rows = [...beforeRows.slice(0, 50).reverse(), ...afterRows.slice(0, 50)];
+          // Only the gallery's explicit compact jump opts into a smaller
+          // context; legacy search, pin and album widening keep 50 per side.
+          const aroundLimit = safeLimit(url.searchParams.get('aroundLimit'), 50, 50);
+          const beforeRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} AND (created_at, rowid) <= (?, ?) ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(roomId, user.id, target.created_at, target._seq, aroundLimit + 1);
+          const afterRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} AND (created_at, rowid) > (?, ?) ORDER BY created_at ASC, rowid ASC LIMIT ?`).all(roomId, user.id, target.created_at, target._seq, aroundLimit + 1);
+          const hasMoreBefore = beforeRows.length > aroundLimit;
+          const hasMoreAfter = afterRows.length > aroundLimit;
+          let rows = [...beforeRows.slice(0, aroundLimit).reverse(), ...afterRows.slice(0, aroundLimit)];
           if (target.album_id) {
             const albumRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND user_id = ? AND album_id = ? AND kind = 'image' AND deleted = 0 AND ${hiddenClause} ORDER BY album_index ASC, created_at ASC, rowid ASC LIMIT ?`).all(roomId, target.user_id, target.album_id, user.id, ROOM_ALBUM_MAX);
             const seen = new Set(rows.map(row => row.id));

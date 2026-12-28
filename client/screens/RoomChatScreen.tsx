@@ -1,7 +1,7 @@
 import { compareMediaBatchOrder, createMediaBatchClientId, mediaBatchIdentity, sameMinuteChatRun } from '../../shared/mediaBatch';
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Dimensions, Easing, FlatList, Image, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createPhotoViewerGestures, type PhotoGestureBridge, type PhotoGestureDiagnostics } from '../photoViewerGestures';
 import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
@@ -24,6 +24,7 @@ import Download from 'lucide-react-native/icons/download';
 import FileText from 'lucide-react-native/icons/file-text';
 import ImageIcon from 'lucide-react-native/icons/image';
 import Mic from 'lucide-react-native/icons/mic';
+import MessageSquare from 'lucide-react-native/icons/message-square';
 import MoreHorizontal from 'lucide-react-native/icons/more-horizontal';
 import Copy from 'lucide-react-native/icons/copy';
 import Pause from 'lucide-react-native/icons/pause';
@@ -50,6 +51,7 @@ import { readRoomWallpaperPreference, roomWallpaperPreferenceKey, sharedWallpape
 import GuardedBlurView from '../GuardedBlurView';
 import WaveformScrub from '../WaveformScrub';
 import { findChatTheme, premiumBubbleColors, type ChatThemeSpec } from '../../shared/chatThemes';
+import { chatRowReceipt, chatTimestampColors, latestOutgoingReceiptId } from '../../shared/chatRowPresentation';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   actOnRoomGame, connectRoomSocket, createRoom, createRoomGame, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, removeRoomDownloadsForMessage, removeRoomDownloadsForRoom, clearRoomDownloadsForAccount, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, peekRoomLinkPreviewImageUri, roomLinkPreviewImageUri, listRooms,
@@ -68,7 +70,7 @@ import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
 import Svg, { Path } from 'react-native-svg';
 import { groupedTextBubbleCorners, showGroupedTextTail } from '../../shared/chatBubbleGeometry';
-import { appendSharedGalleryPhotos, createSharedGalleryWork, nextSharedGalleryCursor, sharedGalleryCount } from '../../shared/sharedPhotoGallery';
+import { appendSharedGalleryPhotos, createSharedGalleryWork, nextSharedGalleryCursor, sharedGalleryCount, sharedGalleryJumpAnchor } from '../../shared/sharedPhotoGallery';
 import { buildViewerAlbum, viewerCanNext, viewerCanPrev, viewerControlsToggleAllowed, viewerIndex, viewerNavAllowed } from '../../shared/photoViewer';
 import { albumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum, withViewerReaction, mapChangedReactionRows } from '../../shared/chatReactions';
 import { addVoiceWaveformSample, createVoiceWaveformSummary, liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress, voiceWaveformSummaryBars, type VoiceWaveformSummary } from '../../shared/voiceWaveform';
@@ -106,7 +108,7 @@ import { compactLastSeenLabel, headerPresenceStatus, memberPresenceLabel, presen
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
 import { openingPositionAction } from '../../shared/chatOpeningPosition';
 import { roomVideoChatBadgeLabel, roomVideoChatSizeLabel } from '../../shared/roomVideoSave';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, composerFollowEndOffset, createBoundedComposerFollower, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, buildChatDisplayOrder, sortChatViewableByDisplayOrder, filterDeletedChatSearchRows, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, composerFollowEndOffset, createBoundedComposerFollower, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, buildChatDisplayOrder, sortChatViewableByDisplayOrder, filterDeletedChatSearchRows, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -253,7 +255,7 @@ function isEmojiOnly(text: string): boolean {
   return /^[\p{Extended_Pictographic}\p{Emoji_Presentation}\uFE0F\u200D\s]+$/u.test(trimmed);
 }
 const EMOJIS = ['😀', '😂', '❤️', '👍', '🙏', '😮', '😢', '🔥', '💪', '🥗', '🍎', '☕', '🎉', '👏', '😴', '🤔'];
-type ChatRowFlags = { day: string; showDay: boolean; showTime: boolean; firstOfRun: boolean; lastOfRun: boolean };
+type ChatRowFlags = { day: string; showDay: boolean; showTime: boolean; firstOfRun: boolean; lastOfRun: boolean; receiptTick: ReturnType<typeof chatRowReceipt> };
 type ChatDisplayItem =
   | ({ kind: 'message'; message: RoomMessage } & ChatRowFlags)
   | ({ kind: 'stack'; key: string; messages: RoomMessage[] } & ChatRowFlags)
@@ -504,11 +506,11 @@ function chatItemEqual(a: ChatDisplayItem, b: ChatDisplayItem): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === 'unread' && b.kind === 'unread') return a.key === b.key && a.count === b.count;
   if (a.kind === 'message' && b.kind === 'message') {
-    return a.message === b.message && a.day === b.day && a.showDay === b.showDay && a.showTime === b.showTime && a.firstOfRun === b.firstOfRun && a.lastOfRun === b.lastOfRun;
+    return a.message === b.message && a.day === b.day && a.showDay === b.showDay && a.showTime === b.showTime && a.firstOfRun === b.firstOfRun && a.lastOfRun === b.lastOfRun && a.receiptTick === b.receiptTick;
   }
   if ((a.kind === 'album' || a.kind === 'stack') && (b.kind === 'album' || b.kind === 'stack')) {
     return a.key === b.key && a.day === b.day && a.showDay === b.showDay && a.showTime === b.showTime
-      && a.firstOfRun === b.firstOfRun && a.lastOfRun === b.lastOfRun
+      && a.firstOfRun === b.firstOfRun && a.lastOfRun === b.lastOfRun && a.receiptTick === b.receiptTick
       && (a.kind !== 'album' || b.kind !== 'album' || a.message === b.message)
       && a.messages.length === b.messages.length
       && a.messages.every((message, index) => message === b.messages[index]);
@@ -3091,11 +3093,31 @@ export default function RoomChatScreen() {
   const joinShake = useStableAnimatedValue(0);
   const [fullImage, setFullImage] = useState<FullImageState | null>(null);
   const sharedGalleryRef = useRef<SharedGallerySession | null>(null);
+  type GalleryJumpRequest = { controller: AbortController; messageId: string; ready?: () => void; timer?: ReturnType<typeof setTimeout> };
+  const galleryJumpRef = useRef<GalleryJumpRequest | null>(null);
+  const [galleryJumpBusy, setGalleryJumpBusy] = useState(false);
+  const [galleryJumpError, setGalleryJumpError] = useState('');
+  const cancelGalleryJump = useCallback(() => {
+    const pending = galleryJumpRef.current;
+    galleryJumpRef.current = null;
+    if (pending) {
+      pending.controller.abort();
+      if (pending.timer) clearTimeout(pending.timer);
+      if (pending.ready) {
+        manualJumpRequestRef.current += 1;
+        manualJumpTargetRef.current = null;
+        if (jumpTimerRef.current) { clearTimeout(jumpTimerRef.current); jumpTimerRef.current = null; }
+      }
+    }
+    setGalleryJumpBusy(false);
+    setGalleryJumpError('');
+  }, []);
   const clearSharedGallery = useCallback(() => {
+    cancelGalleryJump();
     sharedGalleryRef.current?.controller.abort();
     sharedGalleryRef.current?.mediaWork.close();
     sharedGalleryRef.current = null;
-  }, []);
+  }, [cancelGalleryJump]);
   const [fullVideo, setFullVideo] = useState<{ message: RoomMessage; autoSave: boolean } | null>(null);
   const albumDraftSequenceRef = useRef(0);
   const [albumDraft, setAlbumDraftState] = useState<{ id: number; roomToken: number; photos: PickedAlbumPhoto[]; caption: string; sourceDraft: string; accountId: string; generation: number; roomId: string; replyToId?: string } | null>(null);
@@ -6093,6 +6115,7 @@ export default function RoomChatScreen() {
   }, [androidComposerFollower, followComposerViewport]);
 
   const scrollChatToEndIfNeeded = useCallback((animated: boolean, distanceBefore: number) => {
+    if (galleryJumpRef.current?.ready) return;
     if (followComposerViewport()) {
       // Actual viewability, not a scheduled snap, determines read receipts.
       trulyAtEndRef.current = !heavyCappedRef.current && listLayoutHeightRef.current > 0
@@ -6240,7 +6263,7 @@ export default function RoomChatScreen() {
       );
     prevFollowMessagesRef.current = { roomId: activeRoomId, messages };
     const last = messages[messages.length - 1];
-    if (!follow || !activeRoomId || !chatListReady || openingHidden) return;
+    if (!follow || !activeRoomId || !chatListReady || openingHidden || galleryJumpRef.current?.ready) return;
     if (trulyAtEndRef.current || composerFollowRoomRef.current === activeRoomId || last?.userId === meRef.current) {
       if (last?.userId === meRef.current && heavyCappedRef.current) {
         // My own send past a capped anchored window is not
@@ -6394,6 +6417,13 @@ export default function RoomChatScreen() {
       ).map(item => unionByKey.get(chatDisplayItemKey(item))!),
     };
     lastViewableRef.current = { roomId, info };
+    // A covered gallery-to-chat handoff can position the actual list
+    // underneath the viewer without issuing read receipts until visible.
+    const galleryJump = galleryJumpRef.current;
+    if (source !== 'replay' && galleryJump?.ready && info.viewableItems.some(entry => displayItemMessageIds(entry.item).includes(galleryJump.messageId))
+      && displayItemsRef.current.some(item => displayItemMessageIds(item).includes(galleryJump.messageId))) {
+      galleryJump.ready();
+    }
     if (revealedOpeningRef.current !== token) { requestOpeningPosition(token); return; }
     // Rows can report viewable while the app is in background
     // or while a sheet, viewer, panel, search or another tab
@@ -8552,12 +8582,13 @@ export default function RoomChatScreen() {
     return merged;
   }, [recordHistoryGaps, safeHistoryPage]);
 
-  const jumpToMessage = useCallback((messageId: string, opening = false) => {
+  const jumpToMessage = useCallback((messageId: string, opening = false, compact?: { rows: RoomMessage[]; isCurrent: () => boolean; onScrollRequested: () => void }) => {
     const jumpToken = openRoomTokenRef.current;
     const jumpRequest = opening ? null : ++manualJumpRequestRef.current;
     if (jumpRequest !== null) manualJumpTargetRef.current = null;
     if (!opening && searchViewportRef.current?.restoring) searchViewportRef.current = null;
     const jumpCurrent = () => openRoomTokenRef.current === jumpToken
+      && (!compact || compact.isCurrent())
       && (opening || (manualJumpRequestRef.current === jumpRequest && !chatDraggingRef.current && screenFocusedRef.current && AppState.currentState === 'active'));
     if (!opening) revealOpeningPosition(jumpToken);
     cancelComposerFollow();
@@ -8583,7 +8614,8 @@ export default function RoomChatScreen() {
             : false);
           if (visibleIndex < 0) return;
           if (jumpRequest !== null) manualJumpTargetRef.current = { token: jumpToken, request: jumpRequest, messageId };
-          try { listRef.current?.scrollToIndex({ index: visibleIndex, animated: true, viewPosition: 0.35 }); } catch { /* list not ready */ }
+          try { listRef.current?.scrollToIndex({ index: visibleIndex, animated: !compact, viewPosition: 0.35 }); } catch { /* list not ready */ }
+          compact?.onScrollRequested();
         }, 80);
       });
       highlightTimerRef.current = setTimeout(() => {
@@ -8593,17 +8625,34 @@ export default function RoomChatScreen() {
       return true;
     };
     if (!opening && (showRoomSearchRef.current || roomSearch)) { setRoomSearch(''); setShowRoomSearch(false); }
-    const targetIndex = messages.findIndex(item => item.id === messageId);
+    const jumpRows = compact?.rows ?? messages;
+    const targetIndex = jumpRows.findIndex(item => item.id === messageId);
     if (targetIndex >= 0) {
-      if (messages[targetIndex]!.deleted && !opening) {
+      if (jumpRows[targetIndex]!.deleted && !opening) {
         setError('That message is no longer available.');
         return;
       }
-      setHeavyAnchorKey(null);
-      setHeavyDisplayLimit(current => Math.max(current, messages.length - targetIndex + 30));
+      if (compact) {
+        const anchor = sharedGalleryJumpAnchor(jumpRows, messageId, chatDisplayKeyForMessage);
+        if (anchor) {
+          // Do not expand the heavy window to include all the rows
+          // between a historical photo and today's last message.
+          heavyLatchAnchorRef.current = null;
+          heavyAnchorIdentityRef.current = [anchor.id];
+          setHeavyAnchorKey(chatDisplayKeyForMessage(anchor));
+          setHeavyDisplayLimit(25);
+          atBottomRef.current = false;
+          trulyAtEndRef.current = false;
+          setChatAtBottom(false);
+        }
+      } else {
+        setHeavyAnchorKey(null);
+        setHeavyDisplayLimit(current => Math.max(current, messages.length - targetIndex + 30));
+      }
       scrollTo();
       return;
     }
+    if (compact) return; // the gallery already fetched and validated this exact window
     const roomId = activeRoomRef.current;
     if (!roomId) return;
     const captured = captureAccount();
@@ -8815,6 +8864,7 @@ export default function RoomChatScreen() {
     gallery?: SharedGalleryStatus,
   ) => {
     if (!activeRoom) return;
+    cancelGalleryJump();
     const roomId = activeRoom.id;
     const request = fullImageRequestRef.current + 1;
     fullImageRequestRef.current = request;
@@ -9107,6 +9157,105 @@ export default function RoomChatScreen() {
     }).catch(() => { if (requestCurrent()) setError('That photo could not be opened.'); });
   };
 
+  const goToFullImageChat = async () => {
+    const viewer = fullImageRef.current;
+    const gallery = sharedGalleryRef.current;
+    if (!viewer?.gallery || !gallery || !sharedGalleryCurrent(gallery)
+      || galleryJumpRef.current || fullImageRequestRef.current !== renderedFullImageRequest) return;
+    const target = resolveViewerMessage(viewer.message);
+    if (!target || target.queued) { setGalleryJumpError('That photo is no longer available.'); return; }
+    const request = fullImageRequestRef.current;
+    const pending: GalleryJumpRequest = { controller: new AbortController(), messageId: target.id };
+    galleryJumpRef.current = pending;
+    setGalleryJumpError('');
+    setGalleryJumpBusy(true);
+    const current = () => galleryJumpRef.current === pending && !pending.controller.signal.aborted
+      && sharedGalleryCurrent(gallery) && fullImageRequestRef.current === request
+      && fullImageRef.current?.message.id === target.id && screenFocusedRef.current
+      && AppState.currentState === 'active' && !!resolveViewerMessage(target);
+    const fail = (message: string) => {
+      if (galleryJumpRef.current !== pending) return;
+      cancelGalleryJump();
+      setGalleryJumpError(message);
+    };
+    // A single, cancellable metadata lookup, never page-by-page history.
+    // Keep the existing photo visible until its actual chat row is measured.
+    try {
+      const cached = messagesRef.current;
+      const present = cached.find(item => item.id === target.id && !item.deleted && !item.queued);
+      const albumIncomplete = present?.albumId && (present.albumCount ?? 0) > cached.filter(item => sameAlbum(item, present) && !item.deleted).length;
+      let rows = cached;
+      if (!present || albumIncomplete) {
+        const pinPage = capturePinPage(gallery.roomId);
+        pending.timer = setTimeout(() => {
+          if (current()) fail('Could not load the message. Tap Go to chat to retry.');
+          else if (galleryJumpRef.current === pending) cancelGalleryJump();
+        }, 15000);
+        const result = await roomMessagesAround(gallery.roomId, target.id, { compact: true, signal: pending.controller.signal });
+        if (!current()) { if (galleryJumpRef.current === pending) cancelGalleryJump(); return; }
+        if (pending.timer) { clearTimeout(pending.timer); pending.timer = undefined; }
+        const safe = safeHistoryPage(gallery.roomId, result.messages);
+        if (!safe.some(item => item.id === target.id && !item.deleted)) {
+          fail('That photo is no longer available.');
+          return;
+        }
+        const knownIds = new Set(messagesRef.current.map(item => item.id));
+        const newlyLoaded = safe.filter(item => !knownIds.has(item.id));
+        if (anchorRef.current?.roomId === gallery.roomId && newlyLoaded.length) {
+          anchorRef.current = { ...anchorAfterLoadingOlder(anchorRef.current, newlyLoaded, meRef.current), roomId: gallery.roomId };
+          setUnreadAnchor(anchorRef.current);
+        }
+        applyPinPage(pinPage, result.pinnedMessageIds);
+        rows = applyAroundMessages(gallery.roomId, result, cached);
+      }
+      if (!current()) { if (galleryJumpRef.current === pending) cancelGalleryJump(); return; }
+      if (!rows.some(item => item.id === target.id && !item.deleted && !item.queued)) {
+        fail('That photo is no longer available.');
+        return;
+      }
+      // If the genuine list row was already visible, avoid moving the
+      // chat at all. Highlight the existing bubble and dismiss the viewer.
+      const alreadyVisible = rows === cached && lastViewableRef.current?.roomId === gallery.roomId
+        && lastViewableRef.current.info.viewableItems.some(entry => displayItemMessageIds(entry.item).includes(target.id))
+        && displayItemsRef.current.some(item => displayItemMessageIds(item).includes(target.id));
+      const finish = () => {
+        if (!current()) return;
+        closeFullImage();
+        setHighlightId(target.id);
+        if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = setTimeout(() => {
+          highlightTimerRef.current = null;
+          setHighlightId(value => value === target.id ? null : value);
+        }, 2400);
+      };
+      if (alreadyVisible) { finish(); return; }
+      // No active finger can be dragging the underlying chat while the
+      // full-screen gallery covers it. Retire an old momentum guard.
+      if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
+      chatScrollResumeRef.current = null;
+      chatDraggingRef.current = false;
+      setChatScrolling(false);
+      pending.ready = finish;
+      // The native list's viewability callback confirms the actual target.
+      // If it was already visible after the anchored commit but no callback
+      // is emitted, the stored native observation is checked after scroll.
+      jumpToMessage(target.id, false, { rows, isCurrent: current, onScrollRequested: () => {
+        if (!current()) return;
+        const seen = lastViewableRef.current?.roomId === gallery.roomId
+          && lastViewableRef.current.info.viewableItems.some(entry => displayItemMessageIds(entry.item).includes(target.id))
+          && displayItemsRef.current.some(item => displayItemMessageIds(item).includes(target.id));
+        if (seen) finish();
+      } });
+      if (galleryJumpRef.current === pending) pending.timer = setTimeout(() => {
+        if (current()) fail('Could not reach the message. Tap Go to chat to retry.');
+        else if (galleryJumpRef.current === pending) cancelGalleryJump();
+      }, 2500);
+    } catch (error) {
+      if (current()) fail((error as { status?: number })?.status === 404 ? 'That photo is no longer available.' : 'Could not load the message. Tap Go to chat to retry.');
+      else if (galleryJumpRef.current === pending) cancelGalleryJump();
+    }
+  };
+
   const retryFullImage = () => {
     if (!fullImage) return;
     void hapticButtonPress();
@@ -9180,6 +9329,7 @@ export default function RoomChatScreen() {
     if (!current?.album?.length) return;
     const now = Date.now();
     if (!viewerNavAllowed(fullImageLastNavRef.current, now)) return;
+    if (galleryJumpRef.current) cancelGalleryJump();
     const index = viewerIndex(current.album, current.message.id);
     if (index < 0) return;
     let next: RoomMessage | undefined;
@@ -9621,6 +9771,7 @@ export default function RoomChatScreen() {
     let dayEnd = Number.NEGATIVE_INFINITY;
     let cachedDay = '';
     let lastTimestampAt: number | null = null;
+    const latestOutgoingId = latestOutgoingReceiptId(messages, me);
     return items.map((item, index) => {
       if (item.kind === 'unread') return item;
       const message = item.kind === 'stack' ? item.messages[item.messages.length - 1]! : item.message;
@@ -9650,9 +9801,10 @@ export default function RoomChatScreen() {
         showTime,
         firstOfRun: !prevMessage || !sameMinuteChatRun(prevMessage, message),
         lastOfRun: !nextMessage || !sameMinuteChatRun(message, nextMessage),
+        receiptTick: item.kind === 'stack' ? null : chatRowReceipt(message, item.kind === 'album' ? item.messages : null, me, latestOutgoingId),
       } as ChatDisplayItem;
     });
-  }, [visibleMessages, unreadAnchor, activeRoomId, roomSearch, me, chatCalendarKey]);
+  }, [visibleMessages, messages, unreadAnchor, activeRoomId, roomSearch, me, chatCalendarKey]);
   const roomLargeAlbum = Boolean(activeRoom?.largeAlbum);
   const roomImageCount = activeRoom?.imageCount ?? 0;
   const heavyChat = useMemo(() => {
@@ -9799,6 +9951,7 @@ export default function RoomChatScreen() {
   const presetWallpaper = showSharedWallpaper && sharedWallpaper?.kind === 'preset' ? WALLPAPERS.find(entry => entry.id === sharedWallpaper.id) : undefined;
   const presetWallpaperDark = activeTheme ? !activeTheme.isLight : (!!presetWallpaper && presetWallpaper.id !== 'parchment');
   const wallpaperContrast = showWallpaperPhoto || presetWallpaperDark;
+  const timestampColors = useMemo(() => chatTimestampColors(activeTheme, showWallpaperPhoto, dm.muted), [activeTheme, showWallpaperPhoto, dm.muted]);
   const floatingGlass = useMemo(
     () => floatingChatGlass(activeTheme || presetWallpaper ? presetWallpaperDark : colorScheme !== 'light', wallpaperContrast, !!(activeTheme || presetWallpaper)),
     [activeTheme, colorScheme, presetWallpaper, presetWallpaperDark, wallpaperContrast],
@@ -9850,8 +10003,8 @@ export default function RoomChatScreen() {
     return (
       <View>
         {showDay && (
-          <View style={[styles.dayChip, activeTheme?.premiumArt && { backgroundColor: WALLPAPER_CONTRAST.pillBackground }]}>
-            <Text style={[styles.dayLabel, { color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.muted }, wallpaperContrast && styles.wallpaperLabelShadow]}>{day}</Text>
+          <View style={[styles.dayChip, timestampColors.pill && styles.wallpaperDatePill, { backgroundColor: timestampColors.backgroundColor }]}>
+            <Text style={[styles.dayLabel, { color: timestampColors.color }]}>{day}</Text>
           </View>
         )}
         <FeedbackPressable accessibilityLabel={dateRange ? `System updates, ${dateRange}` : 'System updates'} onPress={() => setExpandedStacks(current => {
@@ -9911,15 +10064,15 @@ export default function RoomChatScreen() {
   const bubbleTail = showGroupedTextTail(message.kind, lastOfRun, !!message.deleted, bareEmoji, bubbleFill);
   const pinned = pinnedIdSet.has(message.id) || (!!message.albumCanonicalId && pinnedIdSet.has(message.albumCanonicalId));
   const metaOnScrim = showWallpaperPhoto || !!activeTheme?.premiumArt;
-  const metaColor = wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted;
-  const tick = roomTickState(message);
+  const metaColor = metaOnScrim ? timestampColors.color : wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted;
+  const tick = item.receiptTick;
   const receipt = tick === 'queued' ? 'Queued' : tick === 'sent' ? 'Sent' : tick === 'read' ? 'Read' : 'Delivered';
-  const showMessageMeta = pinned || (!!message.editedAt && !message.deleted) || (own && (lastOfRun || tick === 'queued'));
+  const showMessageMeta = pinned || (!!message.editedAt && !message.deleted) || (own && tick !== null);
   const messageMeta = showMessageMeta ? (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: metaOnScrim ? 9 : 3, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: metaOnScrim ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: metaOnScrim ? 9 : 3, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: metaOnScrim ? timestampColors.backgroundColor : 'transparent' }}>
       {pinned && <Pin size={11} color={metaColor} accessibilityLabel="Pinned message" />}
       {!!message.editedAt && !message.deleted && <Text style={{ color: metaColor, fontSize: 11 }}>Edited</Text>}
-      {own && (lastOfRun || tick === 'queued') && <Text accessibilityLabel={tick === 'queued' ? 'Queued. It will send when you are back online' : receipt} style={{ color: metaColor, fontSize: 11, lineHeight: 14, fontWeight: '400' }}>{receipt}</Text>}
+      {own && tick !== null && <Text accessibilityLabel={tick === 'queued' ? 'Queued. It will send when you are back online' : receipt} style={{ color: metaColor, fontSize: 11, lineHeight: 14, fontWeight: '400' }}>{receipt}</Text>}
     </View>
   ) : null;
 
@@ -9927,8 +10080,8 @@ export default function RoomChatScreen() {
     <SlideInMessage fresh={!heavyChat && freshIds.has(message.id)} slideKey={`${room.id}:${message.id}`}>
     <View>
       {(showDay || item.showTime) && (
-        <View style={[styles.dayChip, activeTheme?.premiumArt && { backgroundColor: WALLPAPER_CONTRAST.pillBackground }]}>
-          <Text style={[styles.dayLabel, { color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.muted }, wallpaperContrast && styles.wallpaperLabelShadow]}>{showDay ? `${day}${message.kind === 'system' ? '' : ` ${chatClockLabel(message.createdAt)}`}` : chatClockLabel(message.createdAt)}</Text>
+        <View style={[styles.dayChip, timestampColors.pill && styles.wallpaperDatePill, { backgroundColor: timestampColors.backgroundColor }]}>
+          <Text style={[styles.dayLabel, { color: timestampColors.color }]}>{showDay ? `${day}${message.kind === 'system' ? '' : ` ${chatClockLabel(message.createdAt)}`}` : chatClockLabel(message.createdAt)}</Text>
         </View>
       )}
       {message.kind === 'system' ? (
@@ -10095,7 +10248,7 @@ export default function RoomChatScreen() {
     </View>
     </SlideInMessage>
   );
-  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, namesByUserId, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, roomSearch]);
+  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, timestampColors, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, namesByUserId, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, roomSearch]);
   const renderChatRowRef = useRef(renderChatRow);
   renderChatRowRef.current = renderChatRow;
   const hasRoomSearch = Boolean(roomSearch.trim());
@@ -10284,7 +10437,7 @@ export default function RoomChatScreen() {
       return;
     }
     messageScrollRef.current(event);
-    if (!positionedKeyRef.current) return;
+    if (!positionedKeyRef.current || galleryJumpRef.current?.ready) return;
     const wasAtBottom = atBottomRef.current;
     atBottomRef.current = !heavyCappedRef.current
       && chatDistanceFromEnd(
@@ -10982,6 +11135,14 @@ export default function RoomChatScreen() {
   // revealed. Heavy rooms may pause motion, but must not hide wallpaper.
   const wallpaperLayerReady = chatListReady && !openingHidden;
   const wallpaperBaseColor = showWallpaperPhoto ? '#181818' : activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg;
+  // The Android room starts at the edge-to-edge window origin. Anchor
+  // artwork to the physical display height, not the IME-resized inner
+  // body: cover images, gradients and SVG art must keep the same crop.
+  // useWindowDimensions above still causes a render on real display
+  // size changes, so read screen metrics on render rather than caching.
+  const wallpaperCanvasStyle = Platform.OS === 'android'
+    ? { position: 'absolute' as const, top: 0, left: 0, right: 0, height: Dimensions.get('screen').height }
+    : StyleSheet.absoluteFill;
   const headerBackground = wallpaperLayerReady && (showWallpaperPhoto || activeTheme) ? 'transparent' : wallpaperBaseColor;
   const headerPeer = chatRoomPeer(activeRoom, me);
   const viewHeaderPeer = () => { if (headerPeer) setPfpView({ name: memberDisplayName(headerPeer), userId: headerPeer.userId, avatarRef: headerPeer.avatarId }); };
@@ -11161,8 +11322,12 @@ export default function RoomChatScreen() {
           setChatBodySize(current => Math.abs(current.width - width) < 1 && Math.abs(current.height - height) < 1 ? current : { width, height });
         }
       }}>
-      {wallpaperLayerReady && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} paused={heavyChat || chatScrolling || showWallpaper || roomWallpaperPreference?.animation === false} dimness={roomWallpaperPreference?.dimness ?? 0} staticOnly={heavyChat || roomWallpaperPreference?.animation === false} />}
-      {wallpaperLayerReady && showWallpaperPhoto && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}><FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />{!!roomWallpaperPreference?.dimness && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: roomWallpaperPreference.dimness * 0.65 }]} />}</View>}
+      {wallpaperLayerReady && (showWallpaperPhoto || activeTheme) && (
+        <View pointerEvents="none" style={[wallpaperCanvasStyle, { overflow: 'hidden' }]}>
+          {!showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} paused={heavyChat || chatScrolling || showWallpaper || roomWallpaperPreference?.animation === false} dimness={roomWallpaperPreference?.dimness ?? 0} staticOnly={heavyChat || roomWallpaperPreference?.animation === false} />}
+          {showWallpaperPhoto && <><FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />{!!roomWallpaperPreference?.dimness && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: roomWallpaperPreference.dimness * 0.65 }]} />}</>}
+        </View>
+      )}
       {/* Keep the composer outside this bounded upper region so native
           keyboard resizing cannot push it below the IME. The same wrapper
           stays mounted on both sides of the compact threshold. */}
@@ -11363,7 +11528,7 @@ export default function RoomChatScreen() {
         windowSize={Platform.OS === 'android' ? 5 : 7}
         // Do not let native history anchoring fight a measured bottom scroll.
         // The anchor is restored on blur, keyboard dismissal, drag or room exit.
-        maintainVisibleContentPosition={composerFollowRoom === activeRoomId || openingHidden
+        maintainVisibleContentPosition={composerFollowRoom === activeRoomId || openingHidden || galleryJumpBusy
           ? undefined : { minIndexForVisible: 0 }}
         onContentSizeChange={(_width, height) => {
           if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current) return;
@@ -12281,14 +12446,18 @@ export default function RoomChatScreen() {
                   <Text style={{ color: '#FFFFFF', fontSize: 12 }}>Could not load more photos. Tap next to retry.</Text>
                 </View>
               )}
-              <Animated.View
-                style={{ position: 'absolute', left: 12, right: 12, bottom: keyboardOpen ? 12 : Math.max(14, insets.bottom + 8), minHeight: 54, borderRadius: 27, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.62)', flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 16, paddingRight: 5, paddingVertical: 5, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
-              >
+              {!!galleryJumpError && fullImage.gallery && (
+                <View pointerEvents="none" style={{ position: 'absolute', left: 18, right: 18, bottom: keyboardOpen ? 74 : Math.max(76, insets.bottom + 70), alignItems: 'center' }}>
+                  <Text accessibilityRole="alert" style={{ color: '#FFFFFF', textAlign: 'center', backgroundColor: 'rgba(18,18,24,0.88)', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 8 }}>{galleryJumpError}</Text>
+                </View>
+              )}
+              <Animated.View style={{ position: 'absolute', left: 12, right: 12, bottom: keyboardOpen ? 12 : Math.max(14, insets.bottom + 8), flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+                <View style={{ flex: 1, minWidth: 0, minHeight: 54, borderRadius: 27, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.62)', flexDirection: 'row', alignItems: 'flex-end', paddingLeft: fullImage.gallery ? 12 : 16, paddingRight: 5, paddingVertical: 5, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}>
                 <TextInput
                   value={fullImageReply}
                   onChangeText={value => { if (composerRoomCurrent() && fullImageRequestRef.current === renderedFullImageRequest) { setFullImageReply(value); setFullImageReplySent(false); } }}
                   onFocus={() => setFullImageControls(true)}
-                  placeholder={fullImageReplySent ? 'Reply sent. Write another reply' : 'Reply to this photo'}
+                  placeholder={fullImageReplySent ? (fullImage.gallery ? 'Reply sent' : 'Reply sent. Write another reply') : fullImage.gallery ? 'Reply to photo' : 'Reply to this photo'}
                   placeholderTextColor="rgba(255,255,255,0.72)"
                   multiline
                   maxLength={2000}
@@ -12306,6 +12475,14 @@ export default function RoomChatScreen() {
                 >
                   {fullImageReplySending ? <ActivityIndicator color="#FFFFFF" /> : fullImageReplySent && !fullImageReply.trim() ? <Check size={21} color="#FFFFFF" strokeWidth={3} /> : <Send size={20} color="#FFFFFF" strokeWidth={2.5} />}
                 </FeedbackPressable>
+                </View>
+                {!!fullImage.gallery && (
+                  <FeedbackPressable accessibilityLabel="Go to chat" accessibilityRole="button" accessibilityState={{ busy: galleryJumpBusy, disabled: galleryJumpBusy }} disabled={galleryJumpBusy} onPress={() => void goToFullImageChat()}
+                    style={{ minHeight: 54, borderRadius: 27, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.62)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 13, opacity: galleryJumpBusy ? 0.72 : 1 }}>
+                    {galleryJumpBusy ? <ActivityIndicator size="small" color="#FFFFFF" /> : <MessageSquare size={20} color="#FFFFFF" strokeWidth={2} />}
+                    <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '600' }}>Go to chat</Text>
+                  </FeedbackPressable>
+                )}
               </Animated.View>
             </Animated.View>
           )}
@@ -12409,7 +12586,7 @@ const styles = StyleSheet.create({
   headerCircle: { flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 10, elevation: Platform.OS === 'android' ? 0 : 7 },
   dayChip: { alignSelf: 'center', paddingHorizontal: 5, marginVertical: 9 },
   dayLabel: { fontSize: 12, lineHeight: 16, fontWeight: '500', textAlign: 'center' },
-  wallpaperLabelShadow: { textShadowColor: '#000000', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  wallpaperDatePill: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
   loadOlder: { alignSelf: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7, marginBottom: 10 },
   bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginVertical: 4 },
   bubbleRowOwn: { justifyContent: 'flex-end' },
