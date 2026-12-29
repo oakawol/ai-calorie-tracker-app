@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
-import { boundedStepMilestoneSeen, crossedStepMilestoneSeenKeys, highestFreshStepMilestone, stepMilestoneSeenKey } from '../../shared/stepMilestones';
+import { boundedStepMilestoneSeen, crossedStepMilestoneSeenKeys, hasCrossedStepMilestone, highestFreshStepMilestone, stepMilestoneSeenKey } from '../../shared/stepMilestones';
 import { runUntilInterrupted } from '../lib/requestDeadline';
 import { CALORIE_API_URL, onOracleSessionExpired, oracleSessionToken, oracleSessionTokenForOwner } from '../lib/oracleAuth';
 import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
@@ -904,7 +904,7 @@ export function checkStepMilestones(steps: number | null, goal: number, accountI
   const checkedDay = localDate();
   const currentDay = () => current() && localDate() === checkedDay;
   const run = milestoneQueue.catch(() => undefined).then(async (): Promise<string | null> => {
-    if (!currentDay() || Platform.OS === 'web' || steps === null || !Number.isFinite(steps) || steps <= 0) return null;
+    if (!currentDay() || Platform.OS === 'web' || steps === null || !hasCrossedStepMilestone(steps, goal)) return null;
     // Keep the deployed, unpadded storage key format for dedupe.
     const day = checkedDay.split('-').map(Number).join('-');
     const key = `@oakawol/step-milestones/${accountId || 'guest'}/${day}`;

@@ -205,7 +205,7 @@ export function runBackgroundStepCheck(): Promise<string | null> {
     const config = await readConfig();
     if (!config.enabled || !current()) return null;
     if (foregroundOwnerKnown && foregroundOwner !== config.accountId) return null;
-    const health = await getHealthStatus(config.accountId).catch(() => null);
+    const health = await getHealthStatus(config.accountId, { stepsOnly: true }).catch(() => null);
     if (!current() || !health || health.available === false) return null;
     if (!health.enabled || health.missing?.includes('steps reading')) {
       await pauseBackgroundStepsMechanism(epoch);
@@ -319,8 +319,9 @@ function onIosStepChange(args: { errorMessage?: string }): void {
  * and subscribing is what flushes observer events queued while the
  * app was terminated. All iOS observer work is serialized here.
  */
-function enqueueIos<T>(work: (module: HealthKitModule) => Promise<T>): Promise<T | null> {
+function enqueueIos<T>(work: (module: HealthKitModule) => Promise<T>, shouldLoad?: () => Promise<boolean>): Promise<T | null> {
   const run = iosQueue.catch(() => undefined).then(async () => {
+    if (shouldLoad && !await shouldLoad()) return null;
     const module = await loadHealthKitModule();
     if (!module) return null;
     return work(module);
@@ -338,10 +339,14 @@ function subscribeIos(module: HealthKitModule): void {
 function ensureIosSubscription(): Promise<void> {
   const epoch = configEpoch;
   return enqueueIos(async module => {
-    if (iosSubscription) return;
-    const config = await readConfig();
-    if (!config.enabled || !configStillCurrent(epoch)) return;
+    if (iosSubscription || !configStillCurrent(epoch)) return;
     subscribeIos(module);
+  }, async () => {
+    // Most installs have not enabled background steps. Check the stored
+    // opt-in before loading HealthKit solely to create its observer.
+    if (iosSubscription || !configStillCurrent(epoch)) return false;
+    const config = await readConfig();
+    return config.enabled && configStillCurrent(epoch);
   }).then(() => undefined).catch(() => undefined);
 }
 
@@ -559,7 +564,7 @@ export async function syncBackgroundSteps(goal: number, accountId?: string): Pro
       await pauseBackgroundStepsMechanism(epoch, false, current);
       return;
     }
-    const health = await getHealthStatus(accountId).catch(() => null);
+    const health = await getHealthStatus(accountId, { stepsOnly: true }).catch(() => null);
     if (!current()) return;
     // An unavailable native bridge does not prove that the saved user
     // opted out. Keep (or restore) the OS wake so it can retry.

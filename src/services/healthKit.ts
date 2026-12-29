@@ -131,10 +131,16 @@ function unavailableStatus(): HealthStatus {
   return { available: false, enabled: false, requiresDevelopmentBuild: ios, message: ios ? 'Apple Health requires an iOS development build with HealthKit enabled.' : 'Health sync is available in the iOS and Android app.' };
 }
 /** Availability and app opt-in only. Apple deliberately hides read denials. */
-export function getHealthStatus(accountId?: string): Promise<HealthStatus> {
-  return dedupeHealth(statusInFlight, scope(accountId), () => getHealthStatusOnce(accountId));
+export function getHealthStatus(accountId?: string, options?: { stepsOnly?: boolean }): Promise<HealthStatus> {
+  // HealthKit deliberately hides read authorization. The step-only
+  // callers need availability and the account opt-in, not the many
+  // independent meal/weight write permissions used by Settings.
+  // Android still checks the actual Steps grant on every status read.
+  const stepsOnly = Platform.OS === 'ios' && options?.stepsOnly === true;
+  const key = scope(accountId) + (stepsOnly ? ':steps' : '');
+  return dedupeHealth(statusInFlight, key, () => getHealthStatusOnce(accountId, stepsOnly));
 }
-async function getHealthStatusOnce(accountId?: string): Promise<HealthStatus> {
+async function getHealthStatusOnce(accountId?: string, stepsOnly = false): Promise<HealthStatus> {
   if (Platform.OS === 'android') return getHealthConnectStatus(accountId);
   const module = await loadHealthKit();
   if (!module) return unavailableStatus();
@@ -143,6 +149,7 @@ async function getHealthStatusOnce(accountId?: string): Promise<HealthStatus> {
     return { available: true, enabled, requiresDevelopmentBuild: false, partial: false, missing: [],
       message: 'Connect Apple Health to read steps, distance, workouts, active energy, weight and recovery, and save logged meals and weight. Sync runs automatically on app open and foreground.' };
   }
+  if (stepsOnly) return { available: true, enabled: true, requiresDevelopmentBuild: false, message: 'Apple Health connected.' };
   const authorized = (type: string) =>
     module.authorizationStatusFor(type as typeof WRITE_TYPES[number]) === module.AuthorizationStatus.sharingAuthorized;
   const missing: string[] = [];
@@ -1021,6 +1028,7 @@ export function clearHealthSyncCaches(accountId?: string): void {
   pendingDeleteCache.delete(account);
   pendingDeleteInFlight.delete(account);
   statusInFlight.delete(account);
+  statusInFlight.delete(`${account}:steps`);
   for (const key of summaryInFlight.keys()) {
     if (key.startsWith(`${account}:`)) summaryInFlight.delete(key);
   }

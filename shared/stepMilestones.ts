@@ -59,6 +59,13 @@ export function boundedStepMilestoneSeen(seen: Iterable<unknown>): string[] {
   return entries.filter(item => !item.startsWith('pct-') || keptPct.has(item));
 }
 
+/** A milestone below the first threshold cannot need a persisted seen-set. */
+export function hasCrossedStepMilestone(steps: number, goal: number): boolean {
+  const cappedSteps = cappedStepMilestoneSteps(steps);
+  return cappedSteps > 0 && (cappedSteps >= 2000 ||
+    (Number.isFinite(goal) && goal > 0 && cappedSteps >= Math.ceil(goal * 25 / 100)));
+}
+
 export function crossedStepMilestones(steps: number, goal: number): string[] {
   const crossed: string[] = [];
   const cappedSteps = cappedStepMilestoneSteps(steps);

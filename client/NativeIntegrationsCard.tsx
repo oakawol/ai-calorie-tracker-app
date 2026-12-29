@@ -276,10 +276,10 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
         <InnerCard>
           <SectionTitle
             icon={<Smartphone color={C.blue} size={19} />}
-            title="Background Steps"
+            title="Background health sync"
             pill={<StatusPill label={backgroundSteps === null ? 'Checking' : backgroundOn ? 'On' : 'Off'} tone={backgroundOn ? 'good' : 'neutral'} />}
           />
-          <Text style={s.sub}>Checks steps about hourly while the app is closed. Milestones can send a notification. {Platform.OS === 'ios' ? 'iOS' : 'Android'} controls the exact timing.</Text>
+          <Text style={s.sub}>Reads existing step totals from the connected health provider about hourly while the app is closed. Oakawol does not count steps itself. Milestones can send a notification. {Platform.OS === 'ios' ? 'iOS' : 'Android'} controls the exact timing.</Text>
           <View>
             <StatusRow label={HEALTH_PROVIDER_NAME} value={backgroundSteps?.healthStepsConnected ? 'Connected' : backgroundSteps?.healthConnected ? 'Steps reading off' : 'Not connected'} good={backgroundSteps?.healthStepsConnected} />
             <StatusRow label="Notifications" value={notificationLabel} good={backgroundSteps?.notificationPermission === 'granted'} />
@@ -341,14 +341,14 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
 
       <View style={{ gap: 10 }}>
         <View style={{ gap: 3 }}>
-          <Text style={s.label}>Health source priority</Text>
+          <Text style={s.label}>Weight source priority</Text>
           <Text style={s.sub}>The higher source wins for matching weight readings only. Steps, sleep and active energy come from the connected health source.</Text>
         </View>
         {priority.map((source, index) => {
           // Stored priority keeps the canonical provider name so it
           // still matches on the phone. Web only changes the label
           // it shows, never the saved value.
-          const sourceLabel = Platform.OS === 'web' && source !== 'Phone' ? HEALTH_PROVIDER_NAME : source;
+          const sourceLabel = source === 'Phone' ? 'Manual weight entries' : Platform.OS === 'web' ? HEALTH_PROVIDER_NAME : source;
           return (
           <View key={source} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.cardInner, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10 }}>
             <Text style={{ color: C.text, fontWeight: '800', flex: 1, minWidth: 0 }}>{index + 1}. {sourceLabel}</Text>

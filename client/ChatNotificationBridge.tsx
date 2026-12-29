@@ -430,11 +430,11 @@ export default function ChatNotificationBridge() {
       if (checking || !current()) return;
       checking = true;
       try {
-        const status = await getHealthStatus(owner);
-        if (!current() || !status.enabled) return;
+        const status = await getHealthStatus(owner, { stepsOnly: true });
+        if (!current() || !status.enabled || status.missing?.includes('steps reading')) return;
         const day = localDate();
         const currentDay = () => current() && localDate() === day;
-        const summary = await readHealthSummary(day, owner).catch(() => null);
+        const summary = await readHealthSummary(day, owner, { stepsOnly: true }).catch(() => null);
         if (currentDay() && summary) await checkStepMilestones(summary.steps, stepsGoal, owner, currentDay);
       } catch { /* health not connected */ }
       finally { checking = false; }
