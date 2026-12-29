@@ -1844,6 +1844,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       await import('./lib/roomOfflineQueue').then(module => module.clearRoomQueueForAccount(owner)).catch(() => undefined);
       await import('./lib/videoUploadQueue').then(module => module.clearVideoUploadsForAccount(owner)).catch(() => undefined);
       await import('./services/openFoodFacts').then(module => module.clearCorrectedBarcodeFoods(owner)).catch(() => undefined);
+      void import('./services/homeGreetingSession').then(module => module.clearHomeGreetingAccount(owner)).catch(() => undefined);
       // Remove this account device only records too. Phone and
       // date of birth and reminder and health opt ins and coach
       // voice and chat wallpaper and health export fingerprints

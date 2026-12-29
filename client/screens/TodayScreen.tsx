@@ -31,10 +31,9 @@ import { getHealthStatus, readHealthSummary, type HealthSummary, HEALTH_PROVIDER
 import { useNutritionPick } from '../../src/store';
 import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { localDate } from '../../shared/dates';
-import { homeGreeting, nightLine } from '../../shared/greeting';
+import HomeGreeting from '../HomeGreeting';
 import { resolveTodaySteps, showHealthConnectLine } from '../../shared/todaySteps';
 import { stepsDistanceKm } from '../../shared/insights';
-import { firstNameFrom } from '../../shared/name';
 import { calculateMinBurnToday, resolveFiberGoalG, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
 import { dailyQuote } from '../../shared/quotes';
 import type { MealType } from '../../shared/types';
@@ -166,7 +165,7 @@ function RoutineAddRow({ compact, busy, onAdd }: { compact: boolean; busy: boole
 
 export default function TodayScreen() {
   const { colors } = useAppTheme(); // rerender in place on theme change, keep scroll position
-  const n = useNutritionPick(['appSettings', 'dynamicExtraCalories', 'goals', 'healthSyncMessage', 'logs', 'profile', 'setSelectedDate', 'todayDate', 'user', 'waterLogs']);
+  const n = useNutritionPick(['appSettings', 'dynamicExtraCalories', 'goals', 'healthSyncMessage', 'logs', 'profile', 'ready', 'setSelectedDate', 'todayDate', 'user', 'waterLogs']);
   const today = n.todayDate;
   const owner = n.user?.id;
   const [healthSnapshot, setHealthSnapshot] = useState<{ owner: string | undefined; date: string; connected: boolean; summary: Pick<HealthSummary, 'date' | 'steps' | 'activeCalories'> | null } | null>(null);
@@ -394,10 +393,6 @@ export default function TodayScreen() {
   const left = Math.round(goal.calories - total.calories);
   const zoneLabel = n.profile.goal === 'gain' ? 'Muscle Gain Zone' : n.profile.goal === 'maintain' ? 'Maintenance Zone' : 'Fat Loss Zone';
   const zoneMax = Math.max(goal.calories * 1.25, total.calories * 1.05, 1);
-  const hour = clock.hour;
-  const firstName = firstNameFrom(n.profile.displayName);
-  const greeting = homeGreeting(hour, firstName);
-  const cuteNightLine = nightLine(hour, Number(clock.date.slice(8)));
   const fiberRow = micros.rows.find(row => row.key === 'fiber_g');
   const fiberDisplay = entries.length && fiberRow && !fiberRow.known
     ? 'Unknown / ' + fiberGoal + ' g'
@@ -425,8 +420,7 @@ export default function TodayScreen() {
           <Text accessibilityRole="header" style={[s.title, { flex: 1, minWidth: 0, color: C.text, fontSize: width < 350 ? 32 : 36, lineHeight: width < 350 ? 39 : 44, letterSpacing: -1.4 }]}>Today</Text>
           <IndoreWeather />
         </View>
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[s.sub, { color: C.muted, fontSize: 14, lineHeight: 20 }]}>{greeting}</Text>
-        {!!cuteNightLine && <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[s.sub, { fontSize: 12.5, lineHeight: 17 }]}>{cuteNightLine}</Text>}
+        <HomeGreeting owner={owner} sex={n.profile.sex} hour={clock.hour} ready={n.ready} active={focused && appState === 'active'} />
       </View>
       <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={healthSummary?.activeCalories ?? (steps === null ? null : burn?.steps ?? null)} burnEstimated={healthSummary?.activeCalories == null && steps !== null && burn?.steps != null}
         distanceKm={steps === null ? null : steps === 0 ? 0 : stepsDistanceKm(steps, n.profile.height)} onPress={openSteps} unitSystem={n.appSettings.unitSystem} showConnect={showHealthConnectLine(healthConnected)} />
