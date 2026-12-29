@@ -1,6 +1,7 @@
-// Approved 300 family-friendly Home greeting pairs. Each period has 24 Hinglish and 6 English pairs.
+// 600 family-friendly Home greeting pairs. Each period has 48 Hinglish and 12 English pairs.
+import { extraGreetingPairs } from './homeGreetingExtraPacks';
 export type GreetingPair = readonly [headline: string, subtitle: string];
-export const GREETING_PACKS = {
+const ORIGINAL_GREETING_PACKS = {
   male: {
     morning: [
       ["Good morning, king!", "Uth gaye? Paani peena mat bhoolna."],
@@ -324,5 +325,24 @@ export const GREETING_PACKS = {
       ["Still here, princess?", "Let tomorrow wait a little longer."],
       ["Sleepy yet, sweet pea?", "Sweet dreams whenever you're ready."],
     ],
+  },
+} as const;
+
+// Preserve original indices for persisted shuffle decks. Append the new 30
+// entries per time/gender bucket rather than shuffling the original array.
+export const GREETING_PACKS = {
+  male: {
+    morning: [...ORIGINAL_GREETING_PACKS.male.morning, ...extraGreetingPairs('male', 'morning')],
+    afternoon: [...ORIGINAL_GREETING_PACKS.male.afternoon, ...extraGreetingPairs('male', 'afternoon')],
+    evening: [...ORIGINAL_GREETING_PACKS.male.evening, ...extraGreetingPairs('male', 'evening')],
+    bedtime: [...ORIGINAL_GREETING_PACKS.male.bedtime, ...extraGreetingPairs('male', 'bedtime')],
+    late_night: [...ORIGINAL_GREETING_PACKS.male.late_night, ...extraGreetingPairs('male', 'late_night')],
+  },
+  female: {
+    morning: [...ORIGINAL_GREETING_PACKS.female.morning, ...extraGreetingPairs('female', 'morning')],
+    afternoon: [...ORIGINAL_GREETING_PACKS.female.afternoon, ...extraGreetingPairs('female', 'afternoon')],
+    evening: [...ORIGINAL_GREETING_PACKS.female.evening, ...extraGreetingPairs('female', 'evening')],
+    bedtime: [...ORIGINAL_GREETING_PACKS.female.bedtime, ...extraGreetingPairs('female', 'bedtime')],
+    late_night: [...ORIGINAL_GREETING_PACKS.female.late_night, ...extraGreetingPairs('female', 'late_night')],
   },
 } as const;

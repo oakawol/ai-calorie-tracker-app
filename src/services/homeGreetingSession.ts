@@ -12,6 +12,7 @@ type Entry = {
   write?: Promise<void>;
   pending?: HomeGreetingState | null;
   retired: boolean;
+  launch?: { draw: HomeGreetingDraw; presented: boolean };
 };
 
 const READ_DEADLINE_MS = 180;
@@ -21,8 +22,8 @@ export function homeGreetingStorageKey(owner?: string): string {
   return 'oakawol.homeGreeting.v1.' + sha256(owner ? `account:${owner}` : 'guest').slice(0, 24);
 }
 
-/** Small local cache. Only genuine Home entrances draw and persist; no
- * warm-up, polling, network, or per-frame disk I/O. */
+/** App-process local cache. One persisted draw per account and cold launch.
+ * Warm resumes, screen remounts and time-of-day changes reuse it. */
 export function createHomeGreetingSession(storage: Storage, random: () => number = Math.random, deadlineMs = READ_DEADLINE_MS) {
   const entries = new Map<string, Entry>();
   const get = (owner?: string) => {
@@ -31,7 +32,7 @@ export function createHomeGreetingSession(storage: Storage, random: () => number
     if (found) { entries.delete(key); entries.set(key, found); return found; }
     for (const [oldKey, item] of entries) {
       if (entries.size < MAX_CACHED_ACCOUNTS) break;
-      if (!item.load && !item.write && !item.retired) entries.delete(oldKey);
+      if (!item.load && !item.write && !item.retired && !item.launch) entries.delete(oldKey);
     }
     const entry: Entry = { key, state: emptyHomeGreetingState(), loaded: false, durable: false, retired: false };
     entries.set(key, entry);
@@ -49,7 +50,7 @@ export function createHomeGreetingSession(storage: Storage, random: () => number
           new Promise<{ ok: false }>(resolve => { timer = setTimeout(() => resolve({ ok: false }), deadlineMs); }),
         ]);
         if (entry.retired) return;
-        if (result.ok) { entry.state = parseHomeGreetingState(result.raw); entry.durable = true; }
+        if (result.ok) { entry.state = parseHomeGreetingState(result.raw, random); entry.durable = true; }
         // A stuck read must never overwrite an unknown persisted deck.
         // In this rare case the session still rotates in memory.
         entry.loaded = true;
@@ -90,7 +91,9 @@ export function createHomeGreetingSession(storage: Storage, random: () => number
       const entry = get(owner);
       await hydrate(entry);
       if (!current() || entry.retired) return null;
+      if (entry.launch) return entry.launch.draw;
       const draw = drawHomeGreeting(entry.state, gender, period, random);
+      entry.launch = { draw, presented: false };
       entry.state = draw.state;
       if (entry.durable) {
         entry.pending = entry.state;
@@ -98,8 +101,19 @@ export function createHomeGreetingSession(storage: Storage, random: () => number
       }
       return draw;
     },
+    peek(owner: string | undefined): HomeGreetingDraw | null {
+      const entry = entries.get(homeGreetingStorageKey(owner));
+      return entry && !entry.retired ? entry.launch?.draw ?? null : null;
+    },
+    claim(owner: string | undefined, draw: HomeGreetingDraw): boolean {
+      const entry = entries.get(homeGreetingStorageKey(owner));
+      if (!entry || entry.retired || !entry.launch || entry.launch.draw !== draw || entry.launch.presented) return false;
+      entry.launch.presented = true;
+      return true;
+    },
     clear(owner: string) {
       const entry = get(owner);
+      entry.launch = undefined;
       entry.retired = true;
       entry.state = emptyHomeGreetingState();
       // A save already in flight may finish before this remove, never
@@ -112,4 +126,6 @@ export function createHomeGreetingSession(storage: Storage, random: () => number
 
 const session = createHomeGreetingSession(AsyncStorage);
 export const nextHomeGreeting = session.next;
+export const peekHomeGreeting = session.peek;
+export const claimHomeGreetingPresentation = session.claim;
 export const clearHomeGreetingAccount = session.clear;

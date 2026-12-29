@@ -1,23 +1,18 @@
 import { GREETING_PACKS, type GreetingPair } from './homeGreetingPacks';
+import { GREETING_POSES, GREETING_POSE_PERIODS, type GreetingPose } from './homeGreetingPoses';
+export type { GreetingPose } from './homeGreetingPoses';
 
 export type GreetingGender = 'male' | 'female' | 'neutral';
 export type GreetingPeriod = keyof typeof GREETING_PACKS.male;
-export type GreetingPose = 'laptop' | 'phone' | 'waving' | 'stretching' | 'eating' | 'drinking' | 'reading' | 'watering' | 'cooking' | 'gaming' | 'sleeping' | 'yoga';
-
 const PERIODS = ['morning', 'afternoon', 'evening', 'bedtime', 'late_night'] as const;
 const GENDERS = ['male', 'female', 'neutral'] as const;
-const POSES: Record<GreetingPeriod, readonly GreetingPose[]> = {
-  morning: ['stretching', 'waving', 'drinking', 'eating', 'laptop', 'phone'],
-  afternoon: ['eating', 'drinking', 'reading', 'watering', 'laptop', 'phone'],
-  evening: ['waving', 'reading', 'cooking', 'gaming', 'laptop', 'phone'],
-  bedtime: ['reading', 'sleeping', 'yoga', 'laptop', 'phone'],
-  late_night: ['sleeping', 'reading', 'laptop', 'phone'],
-};
-const ALL_POSES = new Set<string>(PERIODS.flatMap(period => POSES[period]));
-const SIZE = 30;
+const POSES: Record<GreetingPeriod, readonly GreetingPose[]> = GREETING_POSE_PERIODS;
+const ALL_POSES = new Set<string>(GREETING_POSES);
+const SIZE = GREETING_PACKS.male.morning.length;
+const OLD_SIZE = 30;
 type DeckKey = `${GreetingGender}:${GreetingPeriod}`;
 interface Deck { remaining: number[]; last?: number; }
-export interface HomeGreetingState { version: 1; decks: Partial<Record<DeckKey, Deck>>; poseDecks?: Partial<Record<GreetingPeriod, GreetingPose[]>>; lastPose?: GreetingPose }
+export interface HomeGreetingState { version: 2; decks: Partial<Record<DeckKey, Deck>>; poseDecks?: Partial<Record<GreetingPeriod, GreetingPose[]>>; lastPose?: GreetingPose }
 export interface HomeGreetingDraw { pair: GreetingPair; pose: GreetingPose; index: number; state: HomeGreetingState }
 
 export function homeGreetingPeriod(hour: number): GreetingPeriod {
@@ -32,7 +27,7 @@ export function homeGreetingGender(sex: unknown): GreetingGender {
   return sex === 'male' || sex === 'female' ? sex : 'neutral';
 }
 
-export function emptyHomeGreetingState(): HomeGreetingState { return { version: 1, decks: {} }; }
+export function emptyHomeGreetingState(): HomeGreetingState { return { version: 2, decks: {} }; }
 
 function validIndex(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < SIZE;
@@ -40,28 +35,36 @@ function validIndex(value: unknown): value is number {
 
 // Storage is only a small local shuffle cursor. Validate each known deck
 // separately so one malformed old entry never poisons other periods.
-export function parseHomeGreetingState(raw: string | null): HomeGreetingState {
+export function parseHomeGreetingState(raw: string | null, random: () => number = Math.random): HomeGreetingState {
   if (!raw || raw.length > 16_384) return emptyHomeGreetingState();
   try {
     const value = JSON.parse(raw) as { version?: unknown; decks?: Record<string, unknown>; poseDecks?: Record<string, unknown>; lastPose?: unknown };
-    if (!value || value.version !== 1 || !value.decks || typeof value.decks !== 'object') return emptyHomeGreetingState();
+    if (!value || (value.version !== 1 && value.version !== 2) || !value.decks || typeof value.decks !== 'object') return emptyHomeGreetingState();
+    const migrate = value.version === 1;
+    const oldIndex = (v: unknown): v is number => validIndex(v) && (!migrate || v < OLD_SIZE);
     const decks: HomeGreetingState['decks'] = {};
     for (const gender of GENDERS) for (const period of PERIODS) {
       const key: DeckKey = `${gender}:${period}`;
       const item = value.decks[key] as Partial<Deck> | null | undefined;
-      if (!item || !Array.isArray(item.remaining) || item.remaining.length > SIZE
-        || !item.remaining.every(validIndex) || new Set(item.remaining).size !== item.remaining.length) continue;
-      const last = validIndex(item.last) ? item.last : undefined;
+      if (!item || !Array.isArray(item.remaining) || item.remaining.length > (migrate ? OLD_SIZE : SIZE)
+        || !item.remaining.every(oldIndex) || new Set(item.remaining).size !== item.remaining.length) continue;
+      const last = oldIndex(item.last) ? item.last : undefined;
       if (last !== undefined && item.remaining.includes(last)) continue;
-      decks[key] = { remaining: [...item.remaining], last };
+      const remaining = [...item.remaining];
+      if (migrate) {
+        for (let i = OLD_SIZE; i < SIZE; i++) remaining.push(i);
+        decks[key] = { remaining: shuffle(remaining.length, random).map(i => remaining[i]!), last };
+      } else decks[key] = { remaining, last };
     }
     const poseDecks: NonNullable<HomeGreetingState['poseDecks']> = {};
+    // Existing 12-activity shuffle decks are replenished with all new poses.
     for (const period of PERIODS) {
+      if (migrate) continue;
       const remaining = value.poseDecks?.[period];
       if (Array.isArray(remaining) && remaining.length <= POSES[period].length && new Set(remaining).size === remaining.length
         && remaining.every(pose => POSES[period].includes(pose))) poseDecks[period] = [...remaining];
     }
-    return { version: 1, decks, poseDecks, lastPose: typeof value.lastPose === 'string' && ALL_POSES.has(value.lastPose) ? value.lastPose as GreetingPose : undefined };
+    return { version: 2, decks, poseDecks, lastPose: typeof value.lastPose === 'string' && ALL_POSES.has(value.lastPose) ? value.lastPose as GreetingPose : undefined };
   } catch { return emptyHomeGreetingState(); }
 }
 
@@ -85,7 +88,7 @@ const NEUTRAL_ADDRESSES = ['sunshine', 'champ', 'superstar', 'friend', 'cutie', 
 function neutralize(pair: GreetingPair, index: number): GreetingPair {
   const address = NEUTRAL_ADDRESSES[index % NEUTRAL_ADDRESSES.length]!;
   const neutral = (text: string) => text
-    .replace(/\b(?:handsome ji|king ji|Mr\. Sunshine|Mr\. Cool|handsome|king|champion|champ|hero|boss|superstar|legend)\b/gi, address)
+    .replace(/\b(?:handsome ji|king ji|Mr\. Sunshine|Mr\. Cool|handsome|king|champion|champ|hero|boss|superstar|legend|rockstar)\b/gi, address)
     .replace(/\but[h]? gaye\?/gi, 'Neend achhi hui?')
     .replace(/Aap uth gaye,/gi, 'Subah ka hello,')
     .replace(/\but[h]? gaye\b/gi, 'subah ho gayi')
@@ -122,7 +125,7 @@ export function drawHomeGreeting(
   if (poses.length === 1 && poses[0] === current.lastPose) poses = freshPoses();
   if (poses[0] === current.lastPose && poses.length > 1) [poses[0], poses[1]] = [poses[1]!, poses[0]!];
   const pose = poses.shift()!;
-  return { pair, pose, index, state: { version: 1, decks: { ...current.decks, [key]: { remaining, last: index } }, poseDecks: { ...current.poseDecks, [period]: poses }, lastPose: pose } };
+  return { pair, pose, index, state: { version: 2, decks: { ...current.decks, [key]: { remaining, last: index } }, poseDecks: { ...current.poseDecks, [period]: poses }, lastPose: pose } };
 }
 
 export function neutralGreetingFallback(period: GreetingPeriod): GreetingPair {
