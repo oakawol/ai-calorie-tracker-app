@@ -1,3 +1,5 @@
+import { EXTRA_FOOD_LINES, EXTRA_WATER_LINES } from './companionActionLines';
+
 export type CompanionCategory =
   | 'home' | 'scan' | 'history' | 'profile' | 'foodLogged'
   | 'water' | 'weight' | 'onboarding' | 'encouragement';
@@ -50,7 +52,7 @@ export const COMPANION_LINES: Record<CompanionCategory, readonly string[]> = {
     'Comfort helps consistency.', 'The best plan is one you can live with.',
     'We can adjust gently.', 'You are in charge here.',
   ]),
-  foodLogged: pool([
+  foodLogged: [...pool([
     'Nice logging!', 'Yum, that is in the diary.', 'Great catch, friend.',
     'Logged and lovely.', 'That meal is officially remembered.',
     'Nice one, that helps a lot.', 'Food noted, well done.',
@@ -62,15 +64,15 @@ export const COMPANION_LINES: Record<CompanionCategory, readonly string[]> = {
     'Your consistency is showing.', 'That was a kind thing to do for future you.',
     'One meal at a time.', 'Keep enjoying your food.',
     'Awareness is a quiet superpower.', 'We learn from every plate.',
-  ]),
-  water: pool([
+  ]), ...EXTRA_FOOD_LINES],
+  water: [...pool([
     'Sip sip, nice.', 'Water logged, lovely.', 'Hydration hero moment.',
     'Your bottle says thanks.', 'A refreshing little win.', 'Glug glug, well done.',
     'That sip counts.', 'Water check complete.',
   ], [
     'Small sips add up.', 'Keep it easy and steady.', 'Your body appreciates the pause.',
     'No need to overdo it.', 'A calm sip is a good sip.', 'Hydration can be simple.',
-  ]),
+  ]), ...EXTRA_WATER_LINES],
   weight: pool([
     'Weight noted, thank you.', 'One data point saved.', 'Trend time, not judgement time.',
     'The scale is only one clue.', 'Logged calmly and kindly.', 'That helps the long view.',
@@ -105,17 +107,36 @@ export const COMPANION_LINES: Record<CompanionCategory, readonly string[]> = {
 
 export const ALL_COMPANION_LINES = Object.values(COMPANION_LINES).flat();
 
-/** Ignore a malformed bucket without discarding valid categories from disk. */
+/** Read the existing category:index history, keeping only valid and unique
+ * indexes in their original order. No version bump or lost seen history. */
+function validSeenIndexes(category: CompanionCategory, input: readonly unknown[]): number[] {
+  const prefix = category + ':';
+  const limit = COMPANION_LINES[category].length;
+  const unique = new Set<number>();
+  for (const id of input) {
+    if (typeof id !== 'string' || !id.startsWith(prefix)) continue;
+    const value = id.slice(prefix.length);
+    if (!/^(0|[1-9]\d*)$/.test(value)) continue;
+    const index = Number(value);
+    if (Number.isSafeInteger(index) && index >= 0 && index < limit) unique.add(index);
+    if (unique.size === limit) break;
+  }
+  return [...unique];
+}
+
+/** Ignore invalid categories without discarding valid histories. */
 export function parseCompanionHistory(saved: string | null): Record<string, string[]> {
   if (!saved) return {};
   try {
     const value: unknown = JSON.parse(saved);
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-    return Object.fromEntries(Object.entries(value).filter(([category, ids]) =>
-      Object.prototype.hasOwnProperty.call(COMPANION_LINES, category) && Array.isArray(ids)
-    ).map(([category, ids]) => [category, (ids as unknown[]).filter((id): id is string =>
-      typeof id === 'string' && id.startsWith(`${category}:`)
-    )]));
+    const entries: [string, string[]][] = [];
+    for (const [key, input] of Object.entries(value)) {
+      if (!Object.prototype.hasOwnProperty.call(COMPANION_LINES, key) || !Array.isArray(input)) continue;
+      const category = key as CompanionCategory;
+      entries.push([key, validSeenIndexes(category, input).map(index => category + ':' + index)]);
+    }
+    return Object.fromEntries(entries);
   } catch {
     return {};
   }
@@ -127,9 +148,13 @@ export interface CompanionPick {
   seen: string[];
 }
 
+function opener(line: string): string { return line.split(/[.!?]/, 1)[0] ?? line; }
+
 /**
- * Shuffle bag picker. A line cannot repeat in its category until every
- * line in that category has been used once.
+ * Draw uniformly from unused entries, preferring a different opening phrase
+ * for food/water when possible. The pool is exhausted before any line repeats;
+ * even the boundary between complete cycles avoids the preceding line.
+ * Set membership keeps the enlarged pools linear, not quadratic.
  */
 export function pickCompanionLine(
   category: CompanionCategory,
@@ -137,15 +162,23 @@ export function pickCompanionLine(
   random: () => number = Math.random,
 ): CompanionPick {
   const lines = COMPANION_LINES[category];
-  let seen = seenInput.filter(id => id.startsWith(`${category}:`));
-  let available = lines
-    .map((line, index) => ({ line, id: `${category}:${index}` }))
-    .filter(item => !seen.includes(item.id));
+  let seen = validSeenIndexes(category, seenInput);
+  const last = seen[seen.length - 1];
+  const used = new Set(seen);
+  let available: number[] = [];
+  for (let i = 0; i < lines.length; i++) if (!used.has(i)) available.push(i);
   if (!available.length) {
     seen = [];
-    available = lines.map((line, index) => ({ line, id: `${category}:${index}` }));
+    for (let i = 0; i < lines.length; i++) if (i !== last || lines.length === 1) available.push(i);
   }
-  const index = Math.min(available.length - 1, Math.floor(random() * available.length));
+  if ((category === 'foodLogged' || category === 'water') && last !== undefined && available.length > 1) {
+    const previous = opener(lines[last]!);
+    const alternatives = available.filter(i => opener(lines[i]!) !== previous);
+    if (alternatives.length) available = alternatives;
+  }
+  const r = random();
+  const index = Math.max(0, Math.min(available.length - 1, Math.floor((Number.isFinite(r) ? r : 0) * available.length)));
   const chosen = available[index]!;
-  return { line: chosen.line, id: chosen.id, seen: [...seen, chosen.id] };
+  const id = category + ':' + chosen;
+  return { line: lines[chosen]!, id, seen: [...seen.map(i => category + ':' + i), id] };
 }

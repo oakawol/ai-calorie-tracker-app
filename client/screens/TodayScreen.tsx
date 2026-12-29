@@ -438,7 +438,7 @@ export default function TodayScreen() {
       </View>
       <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={healthSummary?.activeCalories ?? (steps === null ? null : burn?.steps ?? null)} burnEstimated={healthSummary?.activeCalories == null && steps !== null && burn?.steps != null}
         distanceKm={steps === null ? null : steps === 0 ? 0 : stepsDistanceKm(steps, n.profile.height)} onPress={openSteps} unitSystem={n.appSettings.unitSystem} showConnect={showHealthConnectLine(healthConnected)} />
-      <FestivalHomeDecoration />
+      <FestivalHomeDecoration date={clock.date} active={focused && appState === 'active'} />
 
       <Card style={{ alignItems: 'center', gap: 18, paddingTop: 20, borderRadius: 24 }}>
         <View style={[s.row, { width: '100%', alignItems: 'center' }]}>

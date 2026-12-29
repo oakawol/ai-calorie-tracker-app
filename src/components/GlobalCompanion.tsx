@@ -4,10 +4,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Animated, Easing, Text, useWindowDimensions } from 'react-native';
 import { usePathname } from 'expo-router';
 import { useMotionAppState, useReducedMotion } from '../../client/motionEnvironment';
-import PixelAvatar from '../../client/PixelAvatar';
-import { useUserPixelSprite } from '../../client/PixelAvatarPicker';
+import ActionCompanionMascot from '../../client/ActionCompanionMascot';
 import { useNutritionPick } from '../store';
-import { firstNameFrom } from '../../shared/name';
+import { pickCompanionActionPose } from '../../shared/companionActionPose';
+import type { GreetingPose } from '../../shared/homeGreetingPoses';
 import { parseCompanionHistory, pickCompanionLine, type CompanionCategory } from '../../shared/companionLines';
 import {
   COMPANION_ENTER_MS,
@@ -30,11 +30,9 @@ const VISIBLE_X = 8;
 // nothing is rendered at all while hidden so content stays untouched.
 export function GlobalCompanion() {
   const pathname = usePathname();
-  const n = useNutritionPick(['logs', 'profile', 'ready', 'syncStatus', 'user', 'waterLogs', 'weights']);
-  const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
+  const n = useNutritionPick(['logs', 'ready', 'syncStatus', 'user', 'waterLogs', 'weights']);
   const { width } = useWindowDimensions();
   const speechWidth = companionSpeechMaxWidth(width);
-  const firstName = firstNameFrom(n.profile.displayName);
   const appState = useMotionAppState();
   const eligible = n.ready && appState === 'active' && isCompanionEligibleRoute(pathname);
   const logs = n.logs;
@@ -48,7 +46,9 @@ export function GlobalCompanion() {
 
   const reducedMotion = useReducedMotion(true);
   const [visibility, setVisibility] = useState<CompanionVisibility>('hidden');
-  const [line, setLine] = useState('Coming with you!');
+  const [presentation, setPresentation] = useState<{ line: string; pose: GreetingPose; token: number }>({ line: 'Coming with you!', pose: 'waving', token: 0 });
+  const lastPoseRef = useRef<GreetingPose | undefined>(undefined);
+  const line = presentation.line;
 
   const slide = useStableAnimatedValue(companionHiddenOffset(speechWidth));
   const fade = useStableAnimatedValue(0);
@@ -100,7 +100,8 @@ export function GlobalCompanion() {
     lastEventKeyRef.current = null;
     seenRef.current = {};
     seenLoadedRef.current = null;
-    setLine('Coming with you!');
+    lastPoseRef.current = undefined;
+    setPresentation({ line: 'Coming with you!', pose: 'waving', token: 0 });
     setVisibility('hidden');
     slide.setValue(companionHiddenOffset(speechWidthRef.current));
     fade.setValue(0);
@@ -121,13 +122,13 @@ export function GlobalCompanion() {
         toValue: hiddenX,
         duration: COMPANION_EXIT_MS,
         easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: true, isInteraction: false,
       }),
       Animated.timing(fade, {
         toValue: 0,
         duration: COMPANION_EXIT_MS,
         easing: Easing.in(Easing.quad),
-        useNativeDriver: true,
+        useNativeDriver: true, isInteraction: false,
       }),
     ]);
     moveRef.current = exit;
@@ -142,7 +143,7 @@ export function GlobalCompanion() {
     category: CompanionCategory,
     reason: CompanionSpeechReason,
     eventKey: string,
-    getPrefix?: () => string | undefined,
+    getMealContext?: () => { prefix?: string; foodName?: string },
   ) => {
     if (!eligible) return false;
     const now = Date.now();
@@ -156,7 +157,7 @@ export function GlobalCompanion() {
     lastSpokeAtRef.current = now;
     lastEventKeyRef.current = eventKey;
     const token = ++speechTokenRef.current;
-    const prefix = getPrefix?.();
+    const context = getMealContext?.();
 
     const showBubble = () => {
       if (hideTimer.current) clearTimeout(hideTimer.current);
@@ -172,13 +173,13 @@ export function GlobalCompanion() {
             toValue: VISIBLE_X,
             duration: COMPANION_ENTER_MS,
             easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
+            useNativeDriver: true, isInteraction: false,
           }),
           Animated.timing(fade, {
             toValue: 1,
             duration: COMPANION_ENTER_MS,
             easing: Easing.out(Easing.quad),
-            useNativeDriver: true,
+            useNativeDriver: true, isInteraction: false,
           }),
         ]);
         moveRef.current = enter;
@@ -209,7 +210,9 @@ export function GlobalCompanion() {
       const result = pickCompanionLine(category, seenRef.current[category] ?? []);
       seenRef.current = { ...seenRef.current, [category]: result.seen };
       if (readable) void AsyncStorage.setItem(seenKey, JSON.stringify(seenRef.current)).catch(() => undefined);
-      setLine(prefix ? `${prefix} ${result.line}` : result.line);
+      const pose = pickCompanionActionPose(category, lastPoseRef.current, context?.foodName);
+      lastPoseRef.current = pose;
+      setPresentation({ line: context?.prefix ? `${context.prefix} ${result.line}` : result.line, pose, token });
       showBubble();
     });
     return true;
@@ -252,7 +255,7 @@ export function GlobalCompanion() {
         for (const log of logs) {
           if (!latest || log.createdAt.localeCompare(latest.createdAt) > 0) latest = log;
         }
-        return latest?.name ? `Nice, ${latest.name} logged!` : undefined;
+        return latest?.name ? { prefix: `Nice, ${latest.name} logged!`, foodName: latest.name } : {};
       });
     } else {
       speak(decision.category, 'meaningful', decision.eventKey);
@@ -281,13 +284,8 @@ export function GlobalCompanion() {
         transform: [{ translateX: slide }],
       }}
     >
-      <PixelAvatar
-        spriteId={spriteId}
-        seed={firstName || 'reshape buddy'}
-        size={52}
-        pose="standing"
-        breathing={!reducedMotion}
-        interactive={false}
+      <ActionCompanionMascot key={presentation.token}
+        pose={presentation.pose} active={eligible && visibility === 'speaking'} reduced={reducedMotion}
       />
       <Animated.View
         pointerEvents="none"
