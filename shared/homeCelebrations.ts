@@ -181,22 +181,19 @@ export function homeCelebrationsForDate(date: string): readonly HomeCelebrationW
   const year=Number(date.slice(0,4)),month=Number(date.slice(5,7)),day=Number(date.slice(8,10));
   if(year<1900 || year>9998 || iso(year,month,day)!==date) return [];
   const active: HomeCelebrationWindow[] = [];
-  for(const window of FESTIVAL_WINDOWS) if(date>=window.start && date<=window.end) active.push(window);
+  // Home New Year wishes follow the requested January 1–4 window,
+  // independently of the native icon countdown.
+  for(const window of FESTIVAL_WINDOWS) if(window.slug!=='new-year' && date>=window.start && date<=window.end) active.push(window);
   const md=date.slice(5);
   // Existing fixed-date Home celebrations can also recur after the
   // original precomputed icon windows end, without changing native icons.
   const baseFixed = [
-    ['republic-day','01-26','01-26'], ['valentine','02-14','02-14'], ['independence-day','08-15','08-15'],
+    ['new-year','01-01','01-04'], ['republic-day','01-26','01-26'], ['valentine','02-14','02-14'], ['independence-day','08-15','08-15'],
     ['halloween','10-31','10-31'], ['christmas','12-24','12-26'],
   ] as const;
   for(const [slug,from,to] of baseFixed) if(md>=from&&md<=to&&!active.some(w=>w.slug===slug)) {
     const template=FESTIVAL_WINDOWS.find(w=>w.slug===slug);
     if(template) active.push({...template,start:year+'-'+from,end:year+'-'+to});
-  }
-  if((md>='12-30'||md<='01-02')&&!active.some(w=>w.slug==='new-year')) {
-    const template=FESTIVAL_WINDOWS.find(w=>w.slug==='new-year');
-    const startYear=md>='12-30'?year:year-1;
-    if(template) active.push({...template,start:startYear+'-12-30',end:(startYear+1)+'-01-02'});
   }
   for(const [slug,from,to=from,priority=60] of FIXED) {
     if(md>=from&&md<=to) active.push(makeWindow(slug,year+'-'+from,year+'-'+to,priority));
