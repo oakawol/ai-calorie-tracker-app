@@ -10,7 +10,7 @@ import { HOME_GREETING_ASSETS } from './homeGreetingPoseAssets';
 const TYPING_MS = 2700;
 const REVEAL_MS = 220;
 const REVEAL_WATCHDOG_MS = TYPING_MS + REVEAL_MS + 250;
-const MASCOT_SIZE = 44;
+const MASCOT_SIZE = 72;
 type GreetingSelection = { scope: string; sequence: number; draw: HomeGreetingDraw; present: boolean };
 
 // The 100 independent WebPs are registered by Metro, but the selected tile
@@ -132,7 +132,7 @@ export default memo(function HomeGreeting({ owner, sex, hour, ready, active }: {
   const { fontScale } = useWindowDimensions();
   // Stay at a fixed two-line height while typing, revealing or changing
   // messages. Larger system fonts still get proportionally more space.
-  const height = Math.max(46, Math.ceil(37 * Math.max(1, Math.min(1.6, fontScale)) + 5));
+  const height = Math.max(MASCOT_SIZE + 2, Math.ceil(37 * Math.max(1, Math.min(1.6, fontScale)) + 5));
   const reduced = useReducedMotion(true);
   const gender = homeGreetingGender(sex);
   const period = homeGreetingPeriod(hour);
