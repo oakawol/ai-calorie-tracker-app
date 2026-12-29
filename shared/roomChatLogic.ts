@@ -1528,12 +1528,15 @@ export function earliestQueuedAlbumUpload(
   roomId: string | null,
 ): AlbumUploadTrack | null {
   if (!roomId) return null;
-  for (const entry of sortQueuedEntries(entries)) {
-    if (entry.roomId === roomId && entry.albumId && (entry.albumCount ?? 0) > 1) {
-      return { albumId: entry.albumId, total: entry.albumCount as number, roomId };
-    }
+  // Only the earliest album tile in this room matters for the upload
+  // bar. Scan local candidates once; sorting every text and other room
+  // queue entry on each progress update allocates and compares needlessly.
+  let first: QueuedRoomEntry | null = null;
+  for (const entry of entries) {
+    if (entry.roomId !== roomId || !entry.albumId || (entry.albumCount ?? 0) <= 1) continue;
+    if (!first || compareQueuedEntries(entry, first) < 0) first = entry;
   }
-  return null;
+  return first ? { albumId: first.albumId!, total: first.albumCount!, roomId } : null;
 }
 
 export function chooseAlbumUploadTrack(
@@ -1541,11 +1544,12 @@ export function chooseAlbumUploadTrack(
   entries: readonly QueuedRoomEntry[],
   roomId: string | null,
 ): AlbumUploadTrack | null {
-  const earliest = earliestQueuedAlbumUpload(entries, roomId);
-  if (!current || current.roomId !== roomId) return earliest;
-  const stillQueued = entries.some(entry => entry.albumId === current.albumId);
-  if (stillQueued) return current;
-  return earliest ?? current;
+  if (current && current.roomId === roomId) {
+    if (entries.some(entry => entry.roomId === roomId && entry.albumId === current.albumId)) return current;
+    // Keep the finished bar for its sent flash until the caller's timer.
+    return earliestQueuedAlbumUpload(entries, roomId) ?? current;
+  }
+  return earliestQueuedAlbumUpload(entries, roomId);
 }
 
 export function parseQueuedRoomEntries(raw: string | null): QueuedRoomEntry[] {

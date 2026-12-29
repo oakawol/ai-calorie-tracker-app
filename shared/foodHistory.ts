@@ -190,7 +190,7 @@ function timestamp(value: string): number {
   if (!Number.isFinite(time)) throw new RangeError('A valid food history timestamp is required.');
   return time;
 }
-function sortRecent(entries: FoodHistoryEntry[]): FoodHistoryEntry[] {
+export function sortRecentFoodHistory(entries: readonly FoodHistoryEntry[]): FoodHistoryEntry[] {
   // Parse each timestamp once instead of once per comparison
   return entries.map(entry => ({ entry, time: Date.parse(entry.lastLoggedAt) }))
     .sort((a, b) => b.time - a.time || b.entry.logCount - a.entry.logCount || a.entry.id.localeCompare(b.entry.id))
@@ -212,7 +212,7 @@ export function recordFoodHistory(history: readonly FoodHistoryEntry[], food: Fo
   const next: FoodHistoryEntry = { ...snapshot(newer ? food : previous!, key),
     lastLoggedAt: newer ? loggedAt : previous!.lastLoggedAt, logCount: (previous?.logCount ?? 0) + 1 };
   rest.push(next);
-  return sortRecent(rest);
+  return sortRecentFoodHistory(rest);
 }
 
 /**

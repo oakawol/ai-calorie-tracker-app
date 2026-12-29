@@ -742,16 +742,18 @@ export function calculateWeeklySummary(logs: readonly FoodLog[], goals: Goals, e
   let lastLogDate = '';
   let lastDay: { macros: Macros; logged: boolean } | null = null;
   for (const log of logs) {
-    if (log.date !== lastLogDate) {
-      lastLogDate = log.date;
-      lastDay = log.date < firstDate || log.date > lastDate ? null : byDate.get(log.date) ?? null;
+    const date = log.date;
+    if (date !== lastLogDate) {
+      lastLogDate = date;
+      lastDay = date < firstDate || date > lastDate ? null : byDate.get(date) ?? null;
     }
     if (!lastDay) continue;
     lastDay.logged = true;
-    lastDay.macros.calories += log.macros.calories;
-    lastDay.macros.protein += log.macros.protein;
-    lastDay.macros.carbs += log.macros.carbs;
-    lastDay.macros.fat += log.macros.fat;
+    const macros = log.macros;
+    lastDay.macros.calories += macros.calories;
+    lastDay.macros.protein += macros.protein;
+    lastDay.macros.carbs += macros.carbs;
+    lastDay.macros.fat += macros.fat;
   }
   const days: WeeklySummary['days'] = [];
   let count = 0;

@@ -127,14 +127,14 @@ import { silentChatCommand } from '../../shared/silentChat';
 import { chatToggleBlockedByQueue, chatToggleCommand } from '../../shared/chatCommands';
 import { chatSlideInClaimed, claimChatSlideIn } from '../../shared/chatSlideIn';
 import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, secretUnreadCount, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
-import { registerStrictRoomQueueDraftCleanup, commitRoomQueueEntries, hasUnsettledRoomQueueSave, roomQueueAccountGeneration, removeRoomQueueEntries, claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, pendingQueueOrderReservationRoomIds, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, recordQueueClaimRacePark, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
+import { registerStrictRoomQueueDraftCleanup, commitRoomQueueEntries, hasUnsettledRoomQueueSave, roomQueueAccountGeneration, removeRoomQueueEntries, claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, partitionTerminalRoomQueue, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, pendingQueueOrderReservationRoomIds, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, recordQueueClaimRacePark, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
 import { cancelVideoUpload, isMissingVideoUploadSource, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
 import { captureRoomCacheWriteFence, type RoomCacheWriteFence, clearRoomCache, clearRoomTombstones, flushCachedRooms, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { activeChatMediaCacheAccount, clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
 import { protectRoomReplyQuote, restoreRoomReplyQuotes, scrubRoomReplyQuote, scrubRoomReplyQuotes } from '../../shared/roomReplyPrivacy';
-import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, reconcileRoomHistoryRows, plainValuesEqual, staleRoomCreation, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
+import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, reconcileRoomHistoryRows, plainValuesEqual, staleRoomCreation, isStaleRoomMessageUpdate, createRoomRemovalTracker, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, ownReadCursorIds, roomReadCursorCovers, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
 import { isSystemPickerActive, withSystemPicker } from '../../shared/systemPicker';
@@ -3203,7 +3203,7 @@ export default function RoomChatScreen() {
   const queueLoadedOwnerRef = useRef<string | null>(null);
   const landedAlbumRef = useRef(new Map<string, { roomId: string; ids: Set<string> }>());
   const seenSocketMessageRef = useRef(new Set<string>());
-  const handledDeletedRef = useRef(new Set<string>());
+  const [roomRemovalTracker] = useState(createRoomRemovalTracker);
   const albumSendingRef = useRef(new Set<number>());
   const [, setAlbumSendRevision] = useState(0);
   const markAlbumSending = (id: number, sending: boolean) => {
@@ -4428,6 +4428,7 @@ export default function RoomChatScreen() {
           const local = localUnreadRef.current.get(room.id);
           const keepLocalPreview = previous.lastMessage
             && (!fieldRoom.lastMessage
+              || isStaleRoomMessageUpdate(previous.lastMessage, fieldRoom.lastMessage)
               || (typeof previous.lastMessage.seq === 'number' && typeof fieldRoom.lastMessage.seq === 'number'
                 ? previous.lastMessage.seq > fieldRoom.lastMessage.seq
                 : previous.lastMessage.createdAt > fieldRoom.lastMessage.createdAt))
@@ -4552,6 +4553,7 @@ export default function RoomChatScreen() {
     const seq = ++refreshRoomsSeqRef.current;
     const unreadSeqAtStart = localUnreadSeqRef.current;
     const fieldSeqAtStart = localRoomFieldSeqRef.current;
+    const removalRevision = roomRemovalTracker.revision();
     const result = await listRooms();
     // An older refresh resolving after a newer one must not revive
     // its stale room list or badge. An account switch drops it too.
@@ -4559,6 +4561,9 @@ export default function RoomChatScreen() {
     if (seq !== refreshRoomsSeqRef.current || !isCapturedAccountCurrent(captured) || (stillCurrent && !stillCurrent())) return null;
     if (captured.accountId && result.me && result.me !== captured.accountId) return null;
     freshRoomListGenerationRef.current = captured.generation;
+    if (roomRemovalTracker.hasHidden()) for (const room of result.rooms) {
+      if (room.lastMessage && !room.lastMessage.deleted) roomRemovalTracker.confirmVisible(room.id, room.lastMessage.id, removalRevision);
+    }
     applyRooms(result.rooms, result.me, { unread: 'server', unreadSeqAtStart, fieldSeqAtStart, captured });
     // Even an authoritative empty list must displace a stale local
     // cache. The generic identical-list fast path may skip its save.
@@ -4597,7 +4602,7 @@ export default function RoomChatScreen() {
       });
     }
     return result.rooms;
-  }, [signedIn, applyRooms, captureAccount, isCapturedAccountCurrent]);
+  }, [signedIn, applyRooms, captureAccount, isCapturedAccountCurrent, roomRemovalTracker]);
 
   // A socket message or a notification tap can name a room this
   // phone has not loaded yet (joined or created on another device).
@@ -4811,11 +4816,15 @@ export default function RoomChatScreen() {
     const atFetchStart = mergeOpeningRoomCache(cachedMessages, messagesRef.current, queuedHere(), room.id);
     const request = ++openingPage.request;
     const writeFence = captureRoomCacheWriteFence(captured.accountId, room.id);
+    const removalRevision = roomRemovalTracker.revision();
     try {
       const result = await roomMessages(room.id, undefined, undefined, ROOM_CACHE_FIRST_PAGE);
       if (openRoomTokenRef.current !== token || !isCapturedAccountCurrent(captured) || request < openingPage.applied) return;
       openingPage.applied = request;
       const incoming = safeHistoryPage(room.id, result.messages);
+      if (roomRemovalTracker.hasHidden()) for (const message of incoming) {
+        if (!message.deleted) roomRemovalTracker.confirmVisible(room.id, message.id, removalRevision);
+      }
       // An edit/hide during this fetch must also fence cached rows.
       const safeCachedMessages = safeHistoryPage(room.id, cachedMessages);
       const merged = mergeCachedWithFresh(safeCachedMessages, incoming, queuedHere(), { freshComplete: !result.hasMore });
@@ -4898,7 +4907,7 @@ export default function RoomChatScreen() {
     } finally {
       if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) { setLoading(false); setUpdating(false); }
     }
-  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, resetSwipeScrollLock, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide, recordHistoryGaps, flushRoomMessageCache, resetChatViewport, clearOpeningWork, clearUnreadHighlightTimer, safeHistoryPage, capturePinPage, applyPinPage, deleteVoiceFile, setVoicePreviewBoth, setAlbumDraft, setNotificationRoomId, setExpandedRoomActionsId]);
+  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, resetSwipeScrollLock, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide, recordHistoryGaps, flushRoomMessageCache, resetChatViewport, clearOpeningWork, clearUnreadHighlightTimer, safeHistoryPage, capturePinPage, applyPinPage, deleteVoiceFile, setVoicePreviewBoth, setAlbumDraft, setNotificationRoomId, setExpandedRoomActionsId, roomRemovalTracker]);
   // Layout effect so old account rooms and messages and music and
   // replies and camera clear before the new account paints.
   useLayoutEffect(() => {
@@ -4937,7 +4946,7 @@ export default function RoomChatScreen() {
       clearAllQueueEntryRetries();
       landedAlbumRef.current.clear();
       seenSocketMessageRef.current.clear();
-      handledDeletedRef.current.clear();
+      roomRemovalTracker.clear();
       reactionSeqRef.current.clear();
       reactionChainRef.current.clear();
       pinSeqRef.current += 1;
@@ -5040,7 +5049,7 @@ export default function RoomChatScreen() {
       setFullImageSaveError('');
     }
     accountRef.current = accountId;
-  }, [accountId, cancelVoiceSession, discardWallpaperDraft, hideSecretReveal, setDraft, setNewBelowCount, resetChatViewport, setFullImageReply, setAlbumDraft, setNotificationRoomId, setExpandedRoomActionsId, setJoinCode, setNewRoomName, setShowCreate, setShowJoin]);
+  }, [accountId, cancelVoiceSession, discardWallpaperDraft, hideSecretReveal, setDraft, setNewBelowCount, resetChatViewport, setFullImageReply, setAlbumDraft, setNotificationRoomId, setExpandedRoomActionsId, setJoinCode, setNewRoomName, setShowCreate, setShowJoin, roomRemovalTracker]);
 
   useEffect(() => {
     if (!signedIn) return undefined;
@@ -5075,7 +5084,10 @@ export default function RoomChatScreen() {
     };
   }, []);
 
-  const removedUnreadInfo = useCallback((roomId: string, candidate: RoomMessage | null | undefined) => {
+  const removedUnreadInfo = useCallback((roomId: string, candidate: RoomMessage | null | undefined, messageId: string, kind: 'hidden' | 'deleted') => {
+    // Both callbacks can read the same pre-render row; the tracker
+    // distinguishes reversible hides from final tombstones.
+    if (!roomRemovalTracker.remove(roomId, messageId, kind)) return { wasUnread: false, mentioned: false };
     const { wasUnread, mentioned } = messageUnreadInfo(roomId, candidate);
     const anchor = anchorRef.current?.roomId === roomId ? anchorRef.current : null;
     if (candidate && activeRoomRef.current === roomId && newBelowIdsRef.current.delete(candidate.id)) {
@@ -5089,7 +5101,7 @@ export default function RoomChatScreen() {
       }
     }
     return { wasUnread, mentioned };
-  }, [messageUnreadInfo]);
+  }, [messageUnreadInfo, roomRemovalTracker]);
 
   const pendingRefreshKeyRef = useRef('');
   const tryOpenPendingRoom = useCallback(() => {
@@ -5484,56 +5496,69 @@ export default function RoomChatScreen() {
         }
       }
       if (event.type === 'message_update') {
-        if (activeRoomRef.current === event.roomId && event.message.editedAt && !event.message.deleted) {
-          const token = openRoomTokenRef.current;
-          if (searchEditedRef.current?.roomId !== event.roomId || searchEditedRef.current.token !== token) {
-            searchEditedRef.current = { roomId: event.roomId, token, messages: new Map() };
-          }
-          const previous = searchEditedRef.current.messages.get(event.message.id);
-          if (!previous || (event.message.editedAt ?? 0) >= (previous.editedAt ?? 0)) {
-            searchEditedRef.current.messages.set(event.message.id, event.message);
-          }
-          setSearchResults(current => current?.roomId === event.roomId
-            ? { ...current, messages: filterDeletedChatSearchRows(current.messages, searchAuthoritativeRows(event.roomId, messagesRef.current), event.roomId, searchDeletedIds(event.roomId), current.query) }
-            : current);
-        }
-        if (event.message.deleted) {
-          removeCachedRoomMedia(event.roomId, event.message);
-          handleDeletedMessage(event.roomId, event.message.id, event.message);
-        }
         const roomBefore = roomsRef.current.find(room => room.id === event.roomId);
         const previous = activeRoomRef.current === event.roomId
           ? messagesRef.current.find(item => item.id === event.message.id)
           : roomBefore?.lastMessage?.id === event.message.id ? roomBefore.lastMessage : undefined;
-        if (activeRoomRef.current === event.roomId && (!previous || mayAffectRoomLibrary(previous) || mayAffectRoomLibrary(event.message))) {
-          setLibraryRevision(value => value + 1);
-        }
-        const deletedKey = `${event.roomId}:${event.message.id}`;
-        const firstDelete = Boolean(event.message.deleted && !handledDeletedRef.current.has(deletedKey));
-        if (event.message.deleted) handledDeletedRef.current.add(deletedKey);
-        // A delete settles the in room counters. An edit only
-        // moves the mention badge, so it reads the pure check
-        // and never touches the new below or anchor counters.
-        const removed = firstDelete
-          ? removedUnreadInfo(event.roomId, previous ?? null)
-          : messageUnreadInfo(event.roomId, previous ?? null);
-        applyRooms(
-          applyMessageUpdateToRooms(roomsRef.current, event.message, { me: meRef.current, message: previous ?? null, ...removed }),
-          undefined,
-          { unread: 'local' },
-        );
-        if (firstDelete && (!previous || roomBefore?.lastMessage?.id === event.message.id)) {
-          refreshForUnknownRoom();
-        }
-        // An edit for a message this phone never loaded can add
-        // or remove my mention unseen. The exact badge comes
-        // from a throttled room refresh instead of a guess.
-        if (!previous && !event.message.deleted && event.message.editedAt) {
-          refreshForUnknownRoom();
+        const staleUpdate = isStaleRoomMessageUpdate(previous, event.message)
+          || (roomBefore?.lastMessage?.id === event.message.id && isStaleRoomMessageUpdate(roomBefore.lastMessage, event.message));
+        if (!staleUpdate) {
+          if (activeRoomRef.current === event.roomId && event.message.editedAt && !event.message.deleted) {
+            const token = openRoomTokenRef.current;
+            if (searchEditedRef.current?.roomId !== event.roomId || searchEditedRef.current.token !== token) {
+              searchEditedRef.current = { roomId: event.roomId, token, messages: new Map() };
+            }
+            const previous = searchEditedRef.current.messages.get(event.message.id);
+            if (!previous || (event.message.editedAt ?? 0) >= (previous.editedAt ?? 0)) {
+              searchEditedRef.current.messages.set(event.message.id, event.message);
+            }
+            setSearchResults(current => current?.roomId === event.roomId
+              ? { ...current, messages: filterDeletedChatSearchRows(current.messages, searchAuthoritativeRows(event.roomId, messagesRef.current), event.roomId, searchDeletedIds(event.roomId), current.query) }
+              : current);
+          }
+          if (event.message.deleted) {
+            removeCachedRoomMedia(event.roomId, event.message);
+            handleDeletedMessage(event.roomId, event.message.id, event.message);
+          }
+          if (activeRoomRef.current === event.roomId && (!previous || mayAffectRoomLibrary(previous) || mayAffectRoomLibrary(event.message))) {
+            setLibraryRevision(value => value + 1);
+          }
+          const firstDelete = Boolean(event.message.deleted && !roomRemovalTracker.hasDeleted(event.roomId, event.message.id));
+          // A delete settles the in room counters. An edit only
+          // moves the mention badge, so it reads the pure check
+          // and never touches the new below or anchor counters.
+          const removed = event.message.deleted
+            ? removedUnreadInfo(event.roomId, previous ?? null, event.message.id, 'deleted')
+            : messageUnreadInfo(event.roomId, previous ?? null);
+          applyRooms(
+            applyMessageUpdateToRooms(roomsRef.current, event.message, { me: meRef.current, message: previous ?? null, ...removed }),
+            undefined,
+            { unread: 'local' },
+          );
+          if (firstDelete && (!previous || roomBefore?.lastMessage?.id === event.message.id)) {
+            refreshForUnknownRoom();
+          }
+          // An edit for a message this phone never loaded can add
+          // or remove my mention unseen. The exact badge comes
+          // from a throttled room refresh instead of a guess.
+          if (!previous && !event.message.deleted && event.message.editedAt) {
+            refreshForUnknownRoom();
+          }
         }
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
             const index = current.findIndex(item => item.id === event.message.id);
+            const local = current[index];
+            // React can have already queued a newer row without committing
+            // messagesRef yet. Preserve newer content even in that update.
+            if (staleUpdate || isStaleRoomMessageUpdate(local, event.message)) {
+              if (!local) return current;
+              const withReceipt = mergeRoomMessageReceiptState(event.message, local);
+              if (withReceipt === local) return current;
+              const next = [...current];
+              next[index] = withReceipt;
+              return next;
+            }
             // A deleted album photo refreshes its siblings to the
             // server actual count, canonical and caption, so the
             // grid stops reserving height and overlay for the
@@ -5555,12 +5580,14 @@ export default function RoomChatScreen() {
             next[index] = mergedMessage;
             return next;
           });
-          if (event.reactionBurst && event.reactionBurst.userId !== meRef.current) {
+          if (!staleUpdate && event.reactionBurst && event.reactionBurst.userId !== meRef.current) {
             triggerReactionBurst(event.reactionBurst.emoji);
           }
         }
       }
       if (event.type === 'message_hidden') {
+        if (roomRemovalTracker.hasDeleted(event.roomId, event.messageId)) return;
+        if (!event.hidden && !roomRemovalTracker.restore(event.roomId, event.messageId)) return;
         if (activeRoomRef.current === event.roomId) setLibraryRevision(value => value + 1);
         if (event.hidden) {
           // Full identity from the event, or the loaded copy
@@ -5609,7 +5636,7 @@ export default function RoomChatScreen() {
           const candidate = activeRoomRef.current === event.roomId
             ? messagesRef.current.find(item => item.id === event.messageId)
             : roomBefore?.lastMessage?.id === event.messageId ? roomBefore.lastMessage : undefined;
-          const removed = removedUnreadInfo(event.roomId, candidate ?? null);
+          const removed = removedUnreadInfo(event.roomId, candidate ?? null, event.messageId, 'hidden');
           applyRooms(
             applyHiddenToRooms(roomsRef.current, event.roomId, event.messageId, { me: meRef.current, message: candidate ?? null, ...removed }),
             undefined,
@@ -5627,6 +5654,7 @@ export default function RoomChatScreen() {
         // not hundreds of serialized storage read/write jobs.
         if (captured.accountId) void recordRoomTombstones(captured.accountId, event.roomId, event.messageIds);
         for (const messageId of event.messageIds) {
+          if (roomRemovalTracker.needsRetentionStamp(event.roomId, messageId)) roomRemovalTracker.remove(event.roomId, messageId, 'deleted');
           handleDeletedMessage(event.roomId, messageId, identityById.get(messageId) ?? loadedById.get(messageId), false);
         }
         if (activeRoomRef.current === event.roomId) {
@@ -5870,7 +5898,7 @@ export default function RoomChatScreen() {
     // behind the tab and hides. Returning inside the grace cancels.
     return () => { focusAlive = false; cancelReconnectRefresh?.(); cancelDeferredFocus(); if (isCapturedAccountCurrent(captured)) stopTypingRef.current(); flushRoomMessageCache(); scheduleSecretHide(); socket.close(); socketRef.current = null; resetChatViewport(); setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signedIn, accountId]));
+  }, [signedIn, accountId, roomRemovalTracker]));
 
   // Music polls only while a song plays or pauses or the panel is
   // open. Idle music with a closed panel sends nothing. Expanding
@@ -6729,34 +6757,26 @@ export default function RoomChatScreen() {
         // either flusher, or already landed headless. A landed
         // bubble stays until its confirmation or a refresh
         // replaces it; cancelled and dropped bubbles go now.
-        const terminal = queueRef.current.filter(entry => isQueueEntryTerminal(entry));
-        if (terminal.length) {
-          persistQueue(queueRef.current.filter(entry => !terminal.some(item => item.clientId === entry.clientId)));
-          terminal.forEach(entry => {
+        const terminal = partitionTerminalRoomQueue(queueRef.current);
+        if (terminal) {
+          persistQueue(terminal.remaining);
+          terminal.terminal.forEach(entry => {
             clearQueueEntryRetry(entry.clientId);
             void removeQueuedFile(entry.fileUri);
             void removeQueuedFile(entry.lensOverlayUri);
-            if (!isQueueEntryCancelled(entry) && !isQueueEntryDropped(entry)) uploadedAny = true;
           });
-          const gone = terminal.filter(entry => isQueueEntryCancelled(entry) || isQueueEntryDropped(entry));
-          if (gone.length) {
+          if (terminal.hasDone) uploadedAny = true;
+          if (terminal.goneClientIds.size) {
             setMessages(current => current.filter(item => !(item.queued
-              && gone.some(entry => entry.clientId === item.clientMessageId))));
+              && item.clientMessageId !== undefined && terminal.goneClientIds.has(item.clientMessageId))));
           }
-          if (terminal.some(entry => isQueueEntryDropped(entry))) {
-            setError('Message did not send 🐣');
-          }
+          if (terminal.hasDropped) setError('Message did not send 🐣');
           continue;
         }
         // Shared park registry, including failures the headless
-        // flush recorded while this screen was away.
-        const retryAtByClientId = new Map(
-          queueRef.current.map(entry => [
-            entry.clientId,
-            queueEntryRetry(entry.clientId)?.retryAt ?? 0,
-          ]),
-        );
-        const picked = nextQueuedEntry(queueRef.current, retryAtByClientId, Date.now());
+        // flush recorded while this screen was away. The planner
+        // reads it only for each room head, not the whole queue.
+        const picked = nextQueuedEntry(queueRef.current, null, Date.now());
         if (!picked) break;
         // Account switch mid-flush: stop before sending the old account
         // queue with the new account session or writing it into the new
@@ -7280,10 +7300,10 @@ export default function RoomChatScreen() {
       setActiveAlbumUpload(next);
       return undefined;
     }
-    if (activeAlbumUpload && !queue.some(entry => entry.albumId === activeAlbumUpload.albumId)) {
-      const albumId = activeAlbumUpload.albumId;
+    if (activeAlbumUpload && !queue.some(entry => entry.roomId === activeAlbumUpload.roomId && entry.albumId === activeAlbumUpload.albumId)) {
+      const { albumId, roomId } = activeAlbumUpload;
       const timer = setTimeout(() => {
-        setActiveAlbumUpload(current => current?.albumId === albumId ? null : current);
+        setActiveAlbumUpload(current => current?.albumId === albumId && current.roomId === roomId ? null : current);
       }, 1200);
       return () => clearTimeout(timer);
     }
@@ -12140,11 +12160,19 @@ export default function RoomChatScreen() {
           const roomId = activeRoom.id;
           setActionFor(null);
           runDeleteGuarded(`delete:${roomId}:${target.id}`, async () => {
-            const album = await deleteRoomMessageForMe(roomId, target.id);
+            const visibility = roomRemovalTracker.beginVisibility(roomId, target.id, 'hidden');
+            let album;
+            try { album = await deleteRoomMessageForMe(roomId, target.id); }
+            catch (error) { visibility.finish(); throw error; }
+            const currentVisibility = visibility.finish();
             if (!isCapturedAccountCurrent(captured)) return;
+            if (!currentVisibility) {
+              void refreshRooms().catch(() => undefined);
+              return;
+            }
             removeCachedRoomMedia(roomId, target);
             handleDeletedMessage(roomId, target.id, target);
-            const removed = removedUnreadInfo(roomId, target);
+            const removed = removedUnreadInfo(roomId, target, target.id, 'hidden');
             applyRooms(
               applyHiddenToRooms(roomsRef.current, roomId, target.id, { me: meRef.current, message: target, ...removed }),
               undefined,
@@ -12167,8 +12195,16 @@ export default function RoomChatScreen() {
               label: 'Undo delete for me',
               onPress: () => runDeleteGuarded(`undo:${roomId}:${target.id}`, async () => {
                 if (!isCapturedAccountCurrent(captured)) return;
-                const restored = await undoDeleteRoomMessageForMe(roomId, target.id);
+                const visibility = roomRemovalTracker.beginVisibility(roomId, target.id, 'visible');
+                let restored;
+                try { restored = await undoDeleteRoomMessageForMe(roomId, target.id); }
+                catch (error) { visibility.finish(); throw error; }
+                const currentVisibility = visibility.finish();
                 if (!isCapturedAccountCurrent(captured)) return;
+                if (!currentVisibility || !roomRemovalTracker.restore(roomId, target.id)) {
+                  void refreshRooms().catch(() => undefined);
+                  return;
+                }
                 searchDeletedIds(roomId)?.delete(target.id);
                 if (captured.accountId) {
                   void clearRoomTombstones(captured.accountId, roomId, [target.id]);
@@ -12200,6 +12236,7 @@ export default function RoomChatScreen() {
           runDeleteGuarded(`unsend:${roomId}:${target.id}`, async () => {
             const updated = await deleteRoomMessage(roomId, target.id);
             if (!isCapturedAccountCurrent(captured)) return;
+            roomRemovalTracker.remove(roomId, target.id, 'deleted');
             removeCachedRoomMedia(roomId, target);
             handleDeletedMessage(roomId, target.id, target);
             if (activeRoomRef.current === roomId) {

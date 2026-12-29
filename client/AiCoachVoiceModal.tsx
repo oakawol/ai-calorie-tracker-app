@@ -128,7 +128,12 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   const [plusOpen, setPlusOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
-  const [askText, setAskText] = useState('');
+  const [askText, setAskTextState] = useState('');
+  const askTextRef = useRef('');
+  const setAskText = useCallback((text: string) => {
+    askTextRef.current = text;
+    setAskTextState(text);
+  }, []);
   const [voiceName, setVoiceName] = useState<string>('Aoede');
   const [language, setLanguage] = useState<string>('auto');
   const [endingSoon, setEndingSoon] = useState(false);
@@ -276,7 +281,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     typedActionKeyRef.current = '';
     suppressAssistantTurnRef.current = false;
     suppressAssistantUntilRef.current = 0;
-  }, [accountId]);
+  }, [accountId, setAskText]);
 
   useEffect(() => {
     if (visible) return;
@@ -286,7 +291,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     plusHandoffRef.current = null;
     setPlusOpen(false);
     setSettingsOpen(false);
-  }, [visible, clearPendingPhoto]);
+  }, [visible, clearPendingPhoto, setAskText]);
 
   const sendSocket = useCallback((payload: Record<string, unknown>) => {
     const socket = socketRef.current;
@@ -344,15 +349,16 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     echoTailUntilRef.current = 0;
   }, []);
 
-  const rememberTranscript = useCallback((role: 'user' | 'assistant', text: string) => {
+  const rememberTranscript = useCallback((role: 'user' | 'assistant', text: string, typed = false) => {
     const clean = normalizeCaptionSpacing(text);
     if (!clean) return;
     // Mic captions were screened inside the playback window at ingress (or
     // on release from hold). Typed captions and later, genuine repetitions
     // must not disappear from the fallback transcript here.
-    if (role === 'user' && clean === typedActionKeyRef.current) {
-      // Echo of a typed send. The key is kept until the typed text
-      // changes, so a late echo can never run the local action twice.
+    if (role === 'user' && (typed || clean === typedActionKeyRef.current)) {
+      // The server marks its typed acknowledgements even if a newer
+      // draft or command has changed the current key. A typed echo
+      // is history only; the explicit send already handled the action.
     } else if (role === 'user'
       && (clean !== lastActionTranscriptRef.current || Date.now() - lastActionAtRef.current > 4000)) {
       typedActionKeyRef.current = '';
@@ -638,7 +644,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
           userCaptionRef.current = candidate;
           userTurnClosedRef.current = payload.final === true;
           captionRef.current = candidate;
-          if (payload.final === true) rememberTranscript('user', candidate);
+          if (payload.final === true) rememberTranscript('user', candidate, payload.typed === true);
         } else {
           if (suppressAssistantTurnRef.current && Date.now() < suppressAssistantUntilRef.current) {
             assistantTurnClosedRef.current = payload.final === true;
@@ -1085,7 +1091,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     void hapticStrongSelection();
     const sent = sendSocket({ type: 'end' });
     closeTimerRef.current = setTimeout(finishClose, sent ? 900 : 0);
-  }, [clearPendingPhoto, finishClose, sendSocket, stopMicNow]);
+  }, [clearPendingPhoto, finishClose, sendSocket, setAskText, stopMicNow]);
 
   const toggleMute = () => {
     const next = !muted;
@@ -1107,8 +1113,8 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   };
 
   const sendAsk = () => {
-    const text = askText.trim();
-    if (!text) return;
+    const text = askTextRef.current.trim();
+    if (!text || !canRunVoice()) return;
     // Socket first. A failed send keeps the words and runs no local
     // action, so tapping Send again can still do both exactly once.
     if (!readyRef.current || !sendSocket({ type: 'text', text })) {
@@ -1118,15 +1124,17 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
       }
       return;
     }
+    // Consume this exact draft synchronously after a successful socket
+    // send. The keyboard and button may both submit before React renders.
+    // A newly entered identical draft is a distinct, explicit action.
+    setAskText('');
     const clean = normalizeCaptionSpacing(text);
-    if (clean && clean !== typedActionKeyRef.current
-      && (clean !== lastActionTranscriptRef.current || Date.now() - lastActionAtRef.current > 4000)) {
+    if (clean) {
       typedActionKeyRef.current = clean;
       lastActionTranscriptRef.current = clean;
       lastActionAtRef.current = Date.now();
       if (transcriptCallbackRef.current?.(clean)) markHandledAction();
     }
-    setAskText('');
     setAskOpen(false);
     setState('thinking');
   };
@@ -1462,8 +1470,9 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
                   value={askText}
                   onChangeText={value => {
                     const next = value.slice(0, 1000);
-                    // Editing the text releases the typed action key, so
-                    // deliberately typing the same words again can act.
+                    // An edited draft may release the untyped-echo
+                    // key. Tagged server acknowledgements are always
+                    // ignored as actions, regardless of later edits.
                     if (normalizeCaptionSpacing(next.trim()) !== typedActionKeyRef.current) typedActionKeyRef.current = '';
                     setAskText(next);
                   }}

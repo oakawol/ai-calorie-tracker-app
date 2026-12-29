@@ -47,6 +47,11 @@ export interface AiJobOptions<T> {
   onResult: (result: T) => void | Promise<void>;
   onError?: (error: Error) => void;
   onCancel?: () => void;
+  // A caller may transfer ownership of a disposable local file when
+  // a job is accepted. If it is cancelled before task() starts,
+  // task()'s own finally never runs. Clean that resource without
+  // invoking UI callbacks from a stale account.
+  onSkippedTask?: () => void | Promise<void>;
 }
 
 interface AiProcessingContextValue {
@@ -608,10 +613,13 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
     }
 
     void Promise.resolve()
-      .then(() => {
+      .then<T | void>(() => {
         // Unmount/account cleanup can run before this queued microtask.
         // Do not even start file reads or native work for an abandoned job.
-        if (job.controller.signal.aborted) return;
+        if (job.controller.signal.aborted) {
+          try { return Promise.resolve(options.onSkippedTask?.()).catch(() => undefined); }
+          catch { return; /* best effort */ }
+        }
         return options.task(job.controller.signal, identity => {
           const current = jobsRef.current.get(id);
           if (!current || current.cancelled || current.consumed || current.status !== 'processing') return;

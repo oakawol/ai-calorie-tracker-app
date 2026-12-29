@@ -16,7 +16,7 @@ function reportMicroCatalogue() {
   // only when an estimate actually requires a catalogue fallback.
   if (!cachedMicroCatalogue) {
     try { cachedMicroCatalogue = JSON.parse(fs.readFileSync(new URL('./micro-catalogue.json', import.meta.url), 'utf8')); }
-    catch { cachedMicroCatalogue = { keys: [], foods: {} }; }
+    catch { return { keys: [], foods: {} }; }
   }
   return cachedMicroCatalogue;
 }
@@ -46,10 +46,11 @@ export const MICRO_TARGETS = [
   { key: 'added_sugar_g', label: 'Added sugar', unit: 'g', rda: 25, group: 'other' },
 ];
 
+const reportWeekFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short',
+});
 export function weekRange(end = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short',
-  }).formatToParts(end);
+  const parts = reportWeekFormatter.formatToParts(end);
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
   const today = Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day));
   const weekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(values.weekday);
@@ -87,6 +88,17 @@ const INGREDIENT_PROFILES = {
   chia: { gramsPerTablespoon: 12, values: { fiber_g: 34.4, sugar_g: 0, sodium_mg: 16, saturated_fat_g: 3.33, vitamin_c_mg: 1.6, vitamin_d_mcg: 0, vitamin_e_mg: 0.5, vitamin_b1_mg: 0.62, vitamin_b2_mg: 0.17, vitamin_b3_mg: 8.83, vitamin_b12_mcg: 0, folate_mcg: 49, iron_mg: 7.72, calcium_mg: 631, potassium_mg: 407, magnesium_mg: 335, zinc_mg: 4.58 } },
 };
 const INGREDIENT_ALIASES = { banana: 'banana', bananas: 'banana', kela: 'banana', kelas: 'banana', oats: 'oats', oat: 'oats', oatmeal: 'oats', milk: 'milk', doodh: 'milk', cashew: 'cashew', cashews: 'cashew', kaju: 'cashew', almond: 'almond', almonds: 'almond', badam: 'almond', chia: 'chia' };
+const INGREDIENT_ALIAS_KEYS = Object.keys(INGREDIENT_ALIASES).sort((a, b) => b.length - a.length);
+const INGREDIENT_DISH_WORDS = new Set([
+  'bread', 'cake', 'milkshake', 'shake', 'smoothie', 'butter',
+  'chocolate', 'cookie', 'cookies', 'bar', 'flour', 'powder',
+  'pudding', 'muffin', 'pancake', 'pancakes', 'pie', 'jam', 'chips',
+  // Milk coffee, banana curry and milk tea are composites
+  // with an unknown split, exactly like banana bread. The
+  // whole cup or bowl never lands on the milk or banana
+  // profile at full coverage.
+  'coffee', 'curry', 'tea', 'chai', 'soup', 'salad', 'sabzi', 'juice',
+]);
 // Keep the weekly PDF renderer in step with mobile quantity parsing. Only
 // the leading quantity is normalized; numbers inside a food name stay put.
 function normalizeIngredientQuantity(text) {
@@ -111,16 +123,6 @@ function parseIngredientClauses(text, log) {
   let unknownWeight = false;
   let unmatchedClause = false;
   let compositeBlocked = false;
-  const dishWords = new Set([
-    'bread', 'cake', 'milkshake', 'shake', 'smoothie', 'butter',
-    'chocolate', 'cookie', 'cookies', 'bar', 'flour', 'powder',
-    'pudding', 'muffin', 'pancake', 'pancakes', 'pie', 'jam', 'chips',
-    // Milk coffee, banana curry and milk tea are composites
-    // with an unknown split, exactly like banana bread. The
-    // whole cup or bowl never lands on the milk or banana
-    // profile at full coverage.
-    'coffee', 'curry', 'tea', 'chai', 'soup', 'salad', 'sabzi', 'juice',
-  ]);
   for (const clause of clauses) {
     const match = normalizeIngredientQuantity(clause).match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))\s*(kg|g|gm|gms|grams?|ml|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?|servings?|portions?)?\s+(.+)$/i);
     if (!match) { unmatchedClause = true; continue; }
@@ -132,25 +134,30 @@ function parseIngredientClauses(text, log) {
       : Number(match[3]) || { half: 0.5, quarter: 0.25, one: 1, ek: 1, two: 2, do: 2, three: 3, teen: 3, four: 4, char: 4, chaar: 4, five: 5, paanch: 5, six: 6, chhe: 6, seven: 7, saat: 7, eight: 8, aath: 8, nine: 9, nau: 9, ten: 10, das: 10 }[String(match[3]).toLowerCase()];
     const unit = String(match[4] || '').toLowerCase();
     const phrase = match[5].toLowerCase().replace(/[^a-z]+/g, ' ').trim();
-    const aliasKeys = Object.keys(INGREDIENT_ALIASES).sort((a, b) => b.length - a.length);
-    const alias = aliasKeys.find(key => (' ' + phrase + ' ').includes(' ' + key + ' '));
-    if (!alias || !Number.isFinite(quantity) || quantity <= 0) { unmatchedClause = true; continue; }
-    // One clause naming two alias foods, almond milk or banana
-    // oats in one bowl, or a dish built on one, banana bread
-    // or chia pudding, is a composite with an unknown split.
-    // The whole clause weight never lands on one profile and
-    // coverage never reads full from it.
-    const profilesInPhrase = new Set(aliasKeys
-      .filter(key => (' ' + phrase + ' ').includes(' ' + key + ' '))
-      .map(key => INGREDIENT_ALIASES[key]));
-    const dish = phrase.split(' ').some(word => dishWords.has(word))
+    if (!Number.isFinite(quantity) || quantity <= 0) { unmatchedClause = true; continue; }
+    const paddedPhrase = ' ' + phrase + ' ';
+    // Match each static alias once. Multiple aliases for one profile
+    // are fine; a different profile in the same clause is composite.
+    let matchedProfile = null;
+    let multipleProfiles = false;
+    for (const key of INGREDIENT_ALIAS_KEYS) {
+      if (!paddedPhrase.includes(' ' + key + ' ')) continue;
+      const profileKey = INGREDIENT_ALIASES[key];
+      if (matchedProfile !== null && matchedProfile !== profileKey) {
+        multipleProfiles = true;
+        break;
+      }
+      matchedProfile = profileKey;
+    }
+    if (matchedProfile === null) { unmatchedClause = true; continue; }
+    const dish = phrase.split(' ').some(word => INGREDIENT_DISH_WORDS.has(word))
       || phrase.includes('ice cream');
-    if (profilesInPhrase.size > 1 || dish) {
+    if (multipleProfiles || dish) {
       compositeBlocked = true;
       unmatchedClause = true;
       continue;
     }
-    const profile = INGREDIENT_PROFILES[INGREDIENT_ALIASES[alias]];
+    const profile = INGREDIENT_PROFILES[matchedProfile];
     let grams = null;
     if (['g', 'gm', 'gms', 'gram', 'grams', 'ml'].includes(unit)) grams = quantity;
     else if (['kg', 'l', 'litre', 'litres', 'liter', 'liters'].includes(unit)) grams = quantity * 1000;
@@ -225,10 +232,10 @@ function ingredientMicroFor(log) {
   return { values, coverage };
 }
 
-function microFor(log) {
+function microFor(log, getCatalogue) {
   if (!isObject(log)) return null;
   const ingredient = ingredientMicroFor(log);
-  const catalogue = ingredient ? null : reportMicroCatalogue();
+  const catalogue = ingredient ? null : getCatalogue();
   const values = catalogue?.foods?.[log.foodId] || catalogue?.foods?.[String(log.name || '').toLowerCase()];
   const scale = servingMultiplier(log);
   const out = { ...(ingredient?.values || {}) };
@@ -373,8 +380,6 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
     d.setUTCDate(d.getUTCDate() + i);
     return d.toISOString().slice(0, 10);
   });
-  const waterLogs = objectRows(diary.waterLogs).filter(w => inRange(w.date, range));
-  const sleepLogs = objectRows(diary.sleepLogs).filter(w => inRange(w.date, range));
   // Future weigh ins never enter this report: latest, journey
   // and the trend chart all stop at the report week end.
   const allWeights = objectRows(diary.weights)
@@ -389,16 +394,38 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
   const foods = new Map();
   const days = dates.map(date => ({
     date, calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, fiberCoverage: 0, meals: 0,
-    waterMl: waterLogs.filter(w => w.date === date).reduce((s, w) => s + pos(w.amountMl), 0),
-    waterLogCount: waterLogs.filter(w => w.date === date
-      && (typeof w.amountMl === 'number' || typeof w.amountMl === 'string')
-      && String(w.amountMl).trim() !== '' && Number.isFinite(Number(w.amountMl))
-      && Number(w.amountMl) >= 0).length,
+    waterMl: 0, waterLogCount: 0,
     foodWaterMl: 0,
     foodWaterKnownMeals: 0,
-    sleepHours: sleepLogs.filter(w => w.date === date).reduce((s, w) => s + pos(w.hours), 0) || null,
+    sleepHours: null,
   }));
   const byDate = new Map(days.map(d => [d.date, d]));
+  for (const water of objectRows(diary.waterLogs)) {
+    const date = water.date;
+    if (!inRange(date, range)) continue;
+    const day = byDate.get(date);
+    if (!day) continue;
+    const amount = water.amountMl;
+    day.waterMl += pos(amount);
+    if ((typeof amount === 'number' || typeof amount === 'string')
+      && String(amount).trim() !== '' && Number.isFinite(Number(amount))
+      && Number(amount) >= 0) day.waterLogCount++;
+  }
+  const sleepLogs = [];
+  let sleepTotal = 0;
+  for (const sleep of objectRows(diary.sleepLogs)) {
+    const date = sleep.date;
+    if (!inRange(date, range)) continue;
+    sleepLogs.push(sleep);
+    const hours = pos(sleep.hours);
+    sleepTotal += hours;
+    const day = byDate.get(date);
+    if (day) day.sleepHours = ((day.sleepHours || 0) + hours) || null;
+  }
+  // Cache a failed read only within this report. A later report
+  // can retry a transient file error, but each report reads at most once.
+  let reportCatalogue;
+  const getCatalogue = () => reportCatalogue ??= reportMicroCatalogue();
   for (const log of logs) {
     const m = isObject(log.macros) ? log.macros : {};
     const day = byDate.get(log.date);
@@ -418,7 +445,7 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
     }
     const foodName = typeof log.name === 'string' && log.name.trim() ? log.name.trim().slice(0, 120) : 'Food';
     foods.set(foodName, (foods.get(foodName) || 0) + 1);
-    const micro = microFor(log);
+    const micro = microFor(log, getCatalogue);
     if (micro) {
       microMatched += 1;
       for (const [key, value] of Object.entries(micro.values)) micros[key] = (micros[key] || 0) + value;
@@ -520,7 +547,6 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
       partial: knownRows.some(row => row.partial),
     };
   };
-  const sleepTotal = sleepLogs.reduce((s, w) => s + pos(w.hours), 0);
   return {
     range, profile, goals,
     name: typeof profile.displayName === 'string' && profile.displayName.trim() ? profile.displayName.trim().slice(0, 80) : 'Friend',

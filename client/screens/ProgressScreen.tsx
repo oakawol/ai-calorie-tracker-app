@@ -1,5 +1,5 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
 import FastImage from '../FastImage';
@@ -26,7 +26,9 @@ import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/ha
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
 import { ChatCamera, type ChatCameraPhotoResult } from '../ChatCamera';
 import PixelGardenCard from '../PixelGardenCard';
-import { hasKnownWater, waterIsFloor, waterTotalMl, weeklyWaterIsFloor } from '../HydrationCard';
+import { waterIsFloor, waterTotalMl } from '../HydrationCard';
+import { progressWrappedSummary } from '../../shared/progressWrapped';
+import { usePullRefresh } from '../usePullRefresh';
 import Deferred from '../Deferred';
 import { C, s, Page, Card, Button, Field, Progress } from '../ui';
 import { EmptyState, EnterMotion, FeedbackBanner, MotionPressable, PopValue, useReducedMotion } from '../Motion';
@@ -131,7 +133,7 @@ function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: 
 
 export default function ProgressScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
-  const n = useNutritionPick(['addProgressPhoto', 'addWeight', 'appSettings', 'baseGoals', 'goals', 'healthSyncMessage', 'logs', 'profile', 'refreshData', 'streak', 'todayDate', 'uploadMealPhoto', 'user', 'waterLogs', 'weights']);
+  const n = useNutritionPick(['addProgressPhoto', 'addWeight', 'appSettings', 'baseGoals', 'goals', 'healthSyncMessage', 'logs', 'profile', 'streak', 'todayDate', 'uploadMealPhoto', 'user', 'waterLogs', 'weights']);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 430;
@@ -140,9 +142,19 @@ export default function ProgressScreen() {
   const waterUnit = n.appSettings.waterUnit;
   const weightUnit = unitSystem === 'imperial' ? 'lb' : 'kg';
   const [range, setRange] = useState(30);
-  const [open, setOpen] = useState(false);
-  const [wrappedOpen, setWrappedOpen] = useState(false);
-  const [weight, setWeight] = useState('');
+  const weightScope = useMemo(() => ({ owner: n.user?.id }), [n.user?.id]);
+  const [openedWeight, setOpenedWeight] = useState<typeof weightScope | null>(null);
+  const [openedWrapped, setOpenedWrapped] = useState<typeof weightScope | null>(null);
+  const open = openedWeight === weightScope;
+  const wrappedOpen = openedWrapped === weightScope;
+  // Preserve an unsubmitted number in the unit in which it was typed.
+  // A settings sync or tab revisit must not turn 140 lb into 140 kg.
+  const [weightDraft, setWeightDraft] = useState({ raw: '', unit: unitSystem });
+  const parsedDraft = Number(weightDraft.raw);
+  const weight = weightDraft.raw.trim() && weightDraft.unit !== unitSystem && Number.isFinite(parsedDraft)
+    ? String(Number(weightValueKg(weightKgFromInput(parsedDraft, weightDraft.unit), unitSystem).toFixed(6)))
+    : weightDraft.raw;
+  const setWeight = (raw: string) => setWeightDraft({ raw, unit: unitSystem });
   const [error, setError] = useState('');
   const [stepsSnapshot, setStepsSnapshot] = useState<{
     owner: string | undefined; date: string; steps: number | null; note: string;
@@ -155,16 +167,37 @@ export default function ProgressScreen() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const photoBusyRef = useRef(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const refreshingRef = useRef(false);
   const [savingWeight, setSavingWeight] = useState(false);
-  const savingWeightOwnerRef = useRef<string | null>(null);
+  // A distinct account lifetime and sheet visit prevent a late save from
+  // closing a newly opened editor, even after switching A → B → A.
+  const currentWeightScope = useRef<typeof weightScope | null>(null);
+  const savingWeightRef = useRef<{ scope: typeof weightScope } | null>(null);
+  const weightVisitRef = useRef(0);
+  useLayoutEffect(() => {
+    currentWeightScope.current = weightScope;
+    return () => { currentWeightScope.current = null; };
+  }, [weightScope]);
+  const showWeightEditor = () => {
+    if (currentWeightScope.current !== weightScope) return;
+    weightVisitRef.current += 1;
+    setError(''); setOpenedWeight(weightScope);
+  };
+  const closeWeightEditor = () => {
+    if (currentWeightScope.current !== weightScope) return;
+    weightVisitRef.current += 1;
+    setOpenedWeight(null); setError('');
+  };
   const stepsRequest = useRef(0);
   const userRef = useRef(n.user?.id);
   userRef.current = n.user?.id;
   const [goalCelebration, setGoalCelebration] = useState(0);
   const focused = useIsFocused();
   const appActive = useMotionAppState() === 'active';
+  const reducedMotion = useReducedMotion();
+  const currentWeightGoal = useRef({ goal: n.profile.goal, targetWeight: n.profile.targetWeight });
+  useLayoutEffect(() => {
+    currentWeightGoal.current = { goal: n.profile.goal, targetWeight: n.profile.targetWeight };
+  }, [n.profile.goal, n.profile.targetWeight]);
   const stepsVisibleRef = useRef(focused && appActive);
   stepsVisibleRef.current = focused && appActive;
 
@@ -202,44 +235,21 @@ export default function ProgressScreen() {
   const week = useMemo(() => calculateWeeklySummary(weekLogs, n.baseGoals, today), [n.baseGoals, today, weekLogs]);
   const todayLogs = useMemo(() => weekLogs.filter((log) => log.date === today), [weekLogs, today]);
   const todayMacros = useMemo(() => sumMacros(todayLogs), [todayLogs]);
-  const avgProteinG = useMemo(
-    () => week.loggedDays ? weekLogs.reduce((acc, log) => acc + log.macros.protein, 0) / week.loggedDays : null,
-    [week.loggedDays, weekLogs],
-  );
-  const weightDeltaKg = useMemo(() => {
-    const weekWeights = sortedWeights.filter((item) => item.date >= weekStart);
-    const distinctDays = new Set(weekWeights.map(item => item.date));
-    return distinctDays.size > 1 ? weekWeights.at(-1)!.weight - weekWeights[0]!.weight : null;
-  }, [sortedWeights, weekStart]);
   const todayWaterLogs = useMemo(() => n.waterLogs.filter((log) => log.date === today), [n.waterLogs, today]);
   const todayWater = useMemo(
     () => waterTotalMl(todayWaterLogs, todayLogs, today),
     [todayLogs, today, todayWaterLogs],
   );
   const waterGoal = resolveWaterGoalMl(n.profile, n.baseGoals);
-  const todayWaterFloor = waterIsFloor(todayLogs);
+  const todayWaterFloor = useMemo(() => waterIsFloor(todayLogs), [todayLogs]);
   const stepsGoal = Number.isFinite(n.profile.dailyStepsGoal) && (n.profile.dailyStepsGoal as number) > 0 ? n.profile.dailyStepsGoal as number : 8000;
-  const topFood = useMemo(
-    () => Object.entries(weekLogs.reduce<Record<string, number>>((acc, log) => { acc[log.name] = (acc[log.name] ?? 0) + 1; return acc; }, {})).sort((a, b) => b[1] - a[1])[0]?.[0],
-    [weekLogs],
-  );
-  // Reuse the grouped entries for both the weekly total and its floor
-  // indicator instead of scanning the weekly diary on every screen render.
-  const logsByDate = useMemo(() => {
-    const grouped = new Map<string, typeof weekLogs>();
-    for (const log of weekLogs) {
-      const dayLogs = grouped.get(log.date);
-      if (dayLogs) dayLogs.push(log);
-      else grouped.set(log.date, [log]);
-    }
-    return grouped;
-  }, [weekLogs]);
-  const weekWaterLogs = useMemo(() => n.waterLogs.filter(log => log.date >= weekStart && log.date <= today), [n.waterLogs, today, weekStart]);
-  const weekWaterLitres = useMemo(() => {
-    const dates = weekDays;
-    if (!hasKnownWater(weekWaterLogs, weekLogs, dates)) return null;
-    return dates.reduce((sum, date) => sum + waterTotalMl(weekWaterLogs, logsByDate.get(date) ?? [], date), 0) / 1000;
-  }, [weekDays, weekLogs, weekWaterLogs, logsByDate]);
+  // No story-specific food name, weight or water scans while the story
+  // is closed. On open, aggregate once and reuse on unrelated renders.
+  const readWrapped = useMemo(() => {
+    let summary: ReturnType<typeof progressWrappedSummary> | undefined;
+    return () => (summary ??= progressWrappedSummary(weekLogs, n.waterLogs, sortedWeights, weekDays, today, week.loggedDays));
+  }, [weekLogs, n.waterLogs, sortedWeights, weekDays, today, week.loggedDays]);
+  const wrapped = wrappedOpen ? readWrapped() : null;
 
   const badges = [
     { label: 'First flame', detail: '1 day streak', unlocked: n.streak.longest >= 1, color: C.orange },
@@ -274,6 +284,8 @@ export default function ProgressScreen() {
     }
   }, [n.user?.id]);
 
+  const pullRefresh = usePullRefresh(loadSteps);
+
   // Reload on focus too: the tab stays mounted, so steps taken while on
   // another tab would otherwise stay stale until a pull refresh.
   useEffect(() => {
@@ -281,12 +293,14 @@ export default function ProgressScreen() {
     setStepsSnapshot(null);
   }, [n.user?.id, today]);
   useEffect(() => {
-    setOpen(false);
-    setWrappedOpen(false);
+    setOpenedWeight(null);
+    setOpenedWrapped(null);
     setCameraOpen(false);
-    setWeight('');
+    setWeightDraft(current => current.raw ? { ...current, raw: '' } : current);
     setError('');
     setGoalCelebration(0);
+    savingWeightRef.current = null;
+    weightVisitRef.current += 1;
     setSavingWeight(false);
   }, [n.user?.id]);
   useEffect(() => {
@@ -387,18 +401,13 @@ export default function ProgressScreen() {
   };
 
   return (
-    <Page backdrop={false} keyboardShouldPersistTaps="handled" refreshing={refreshing} onRefresh={() => {
-      if (refreshingRef.current) return;
-      refreshingRef.current = true;
-      setRefreshing(true);
-      void Promise.allSettled([n.refreshData(), loadSteps()]).finally(() => { refreshingRef.current = false; setRefreshing(false); });
-    }}>
+    <Page backdrop={false} keyboardShouldPersistTaps="handled" refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
         <View style={{ flex: 1, minWidth: 145, gap: 4 }}>
           <Text accessibilityRole="header" style={[s.title, { color: C.text, fontSize: width < 350 ? 32 : 36, lineHeight: width < 350 ? 39 : 44, letterSpacing: -1.4 }]}>Progress</Text>
           <Text style={[s.sub, { fontSize: 14, lineHeight: 20 }]}>Small steps. Real progress.</Text>
         </View>
-        <Button title="＋ Log weight" onPress={() => { setError(''); setOpen(true); }} />
+        <Button title="＋ Log weight" onPress={showWeightEditor} />
       </View>
       <Card style={{ gap: 12 }}>
         <Text accessibilityRole="header" style={s.label}>Overview</Text>
@@ -479,7 +488,7 @@ export default function ProgressScreen() {
         ) : (
           <EmptyState title="No weight entries in this range" message="Add a weight to start seeing your trend here." />
         )}
-        <Button title="Add weight" secondary onPress={() => { setError(''); setOpen(true); }} />
+        <Button title="Add weight" secondary onPress={showWeightEditor} />
       </Card>
       </Deferred>
 
@@ -513,14 +522,14 @@ export default function ProgressScreen() {
           {badges.map((badge, index) => (
             <EnterMotion key={badge.label} delay={index * 55} style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0 }}>
               <View style={{ alignItems: 'center', gap: 5, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.line, flex: 1 }}>
-                <PopValue trigger={badge.unlocked ? 1 : 0}>{badge.unlocked ? <PhaseOneAnimation kind="goalCelebration" size={44} loop={false} fallback={<Sparkles color={badge.color} size={28} />} /> : <Sparkles color={C.muted} size={28} />}</PopValue>
+                <PopValue trigger={badge.unlocked ? 1 : 0}>{badge.unlocked ? <PhaseOneAnimation kind="goalCelebration" size={44} active={focused && appActive} loop={false} fallback={<Sparkles color={badge.color} size={28} />} /> : <Sparkles color={C.muted} size={28} />}</PopValue>
                 <Text style={{ color: C.text, fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'center' }}>{badge.label}</Text>
                 <Text style={[s.sub, { fontSize: 11, lineHeight: 15, textAlign: 'center' }]}>{badge.unlocked ? 'Unlocked' : badge.detail}</Text>
               </View>
             </EnterMotion>
           ))}
         </View>
-        {(goalReached || goalCelebration > 0) && <View style={{ alignItems: 'center', gap: 4 }}><PhaseOneAnimation key={goalCelebration} kind="goalCelebration" size={96} loop={false} /><Text style={{ color: C.green, fontSize: 16, lineHeight: 22, fontWeight: '900' }}>Weight goal reached</Text></View>}
+        {goalReached && <View style={{ alignItems: 'center', gap: 4 }}><PhaseOneAnimation key={goalCelebration} kind="goalCelebration" size={96} active={focused && appActive} loop={false} /><Text style={{ color: C.green, fontSize: 16, lineHeight: 22, fontWeight: '900' }}>Weight goal reached</Text></View>}
       </Card>
 
       <BodyMeasurementsCard key={n.user?.id ?? 'guest'} userId={n.user?.id} unitSystem={unitSystem} today={today} profileBodyFatPct={n.profile.bodyFatPct} onError={bodyError} />
@@ -541,56 +550,55 @@ export default function ProgressScreen() {
           <Sparkles color={C.muted} size={19} />
           <Text style={s.sub}>Weekly Wrapped is ready from your real last seven days.</Text>
         </View>
-        <Button title="View Weekly Wrapped" secondary onPress={() => { void hapticStrongSelection(); setWrappedOpen(true); }} />
+        <Button title="View Weekly Wrapped" secondary onPress={() => { if (currentWeightScope.current !== weightScope) return; void hapticStrongSelection(); setOpenedWrapped(weightScope); }} />
       </Card>
 
       <PixelGardenCard calories={todayMacros.calories} calorieGoal={n.goals.calories} protein={todayMacros.protein} proteinGoal={n.goals.protein} waterMl={todayWater} waterGoalMl={waterGoal} waterIsFloor={todayWaterFloor} waterUnit={waterUnit} mealsLogged={todayLogs.length} />
       </Deferred>
       <WeeklyWrappedModal
         visible={wrappedOpen}
-        onClose={() => setWrappedOpen(false)}
+        onClose={() => setOpenedWrapped(current => current === weightScope ? null : current)}
         streakDays={n.streak.current}
-        avgProteinG={avgProteinG}
+        avgProteinG={wrapped?.avgProteinG ?? null}
         mealsLogged={weekLogs.length}
-        weightDeltaKg={weightDeltaKg}
+        weightDeltaKg={wrapped?.weightDeltaKg ?? null}
         loggedDays={week.loggedDays}
         avgCalories={week.loggedDays ? week.average.calories : null}
-        topFood={topFood}
-        waterLitres={weekWaterLitres}
-        waterIsFloor={weeklyWaterIsFloor({
-          dates: weekDays,
-          today,
-          waterLogs: weekWaterLogs,
-          entriesByDate: logsByDate,
-        })}
+        topFood={wrapped?.topFood}
+        waterLitres={wrapped?.waterLitres}
+        waterIsFloor={wrapped?.waterIsFloor}
       />
 
-      <Modal visible={open} transparent statusBarTranslucent animationType="fade" onRequestClose={() => { setOpen(false); setError(''); }}>
+      <Modal visible={open} transparent statusBarTranslucent animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={closeWeightEditor}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: compact ? 14 : 24, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14 }}>
           <Card style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
             <Text style={s.label}>A moment to check in</Text>
             <Field label={unitSystem === 'imperial' ? 'Weight (lb)' : 'Weight (kg)'} value={weight} onChange={setWeight} keyboard />
             {!!error && <FeedbackBanner kind="error" message={error} />}
             <Button title={savingWeight ? 'Saving weight' : 'Save weight'} disabled={savingWeight} onPress={() => {
-              const ownerAtTap = n.user?.id;
-              const ownerKey = ownerAtTap ?? 'guest';
-              if (savingWeightOwnerRef.current === ownerKey) return;
-              const value = weightKgFromInput(Number(weight), unitSystem);
+              if (currentWeightScope.current !== weightScope || savingWeightRef.current?.scope === weightScope) return;
+              const value = weightKgFromInput(Number(weightDraft.raw), weightDraft.unit);
               if (!Number.isFinite(value) || value < 30 || value > 400) { setError(unitSystem === 'imperial' ? 'Enter a weight between 67 and 881 lb.' : 'Enter a weight between 30 and 400 kg.'); return; }
-              savingWeightOwnerRef.current = ownerKey;
+              const request = { scope: weightScope };
+              const visit = weightVisitRef.current;
+              savingWeightRef.current = request;
               setSavingWeight(true);
+              const isOwner = () => currentWeightScope.current === weightScope && savingWeightRef.current === request;
+              const isVisit = () => isOwner() && weightVisitRef.current === visit;
               void n.addWeight(value).then(() => {
-                if (userRef.current !== ownerAtTap) return;
-                const reached = n.profile.goal === 'lose' ? value <= n.profile.targetWeight : n.profile.goal === 'gain' ? value >= n.profile.targetWeight : Math.abs(value - n.profile.targetWeight) < 0.05;
-                if (reached) { setGoalCelebration(count => count + 1); void hapticGoalCelebration(); void playCelebrationChime(); }
-                setOpen(false); setWeight(''); setError('');
-              }).catch((saveError) => { if (userRef.current === ownerAtTap) setError(saveError instanceof Error ? saveError.message : String(saveError)); })
+                if (!isVisit()) return;
+                const { goal, targetWeight } = currentWeightGoal.current;
+                const reached = goal === 'lose' ? value <= targetWeight : goal === 'gain' ? value >= targetWeight : Math.abs(value - targetWeight) < 0.05;
+                if (reached && stepsVisibleRef.current) { setGoalCelebration(count => count + 1); void hapticGoalCelebration(); void playCelebrationChime(); }
+                closeWeightEditor(); setWeight('');
+              }).catch((saveError) => { if (isVisit()) setError(saveError instanceof Error ? saveError.message : String(saveError)); })
                 .finally(() => {
-                  if (savingWeightOwnerRef.current === ownerKey) savingWeightOwnerRef.current = null;
-                  if (userRef.current === ownerAtTap) setSavingWeight(false);
+                  if (!isOwner()) return;
+                  savingWeightRef.current = null;
+                  setSavingWeight(false);
                 });
             }} />
-            <Button title="Cancel" secondary onPress={() => { setOpen(false); setError(''); }} />
+            <Button title="Cancel" secondary onPress={closeWeightEditor} />
           </Card>
         </KeyboardAvoidingView>
       </Modal>

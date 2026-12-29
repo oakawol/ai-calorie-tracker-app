@@ -200,6 +200,22 @@ export function ageFromDateOfBirth(dob: string, today: Date = new Date()): numbe
 export function isValidWeightKg(value: number | undefined): value is number {
   return value !== undefined && Number.isFinite(value) && value >= 30 && value <= 400;
 }
+/** Last valid weight on or before today. Same-day ties keep the last
+ * supplied record just as the old stable sort did, without copying and
+ * sorting the user's entire history just to pick one reading. */
+export function latestPastWeight(weights: readonly WeightLog[], today: string): WeightLog | undefined {
+  let latest: WeightLog | undefined;
+  let latestDate = '';
+  for (const entry of weights) {
+    const date = entry.date;
+    if (!(date <= today) || !isValidWeightKg(entry.weight)) continue;
+    if (!latest || date.localeCompare(latestDate) >= 0) {
+      latest = entry;
+      latestDate = date;
+    }
+  }
+  return latest;
+}
 export function ageToSyncFromDob(dob: string, currentAge: number, today: Date = new Date()): number | null {
   const age = ageFromDateOfBirth(dob, today);
   return age !== null && age >= 18 && age <= 100 && age !== currentAge ? age : null;

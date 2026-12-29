@@ -1,5 +1,6 @@
 import { readableDiaryContainers } from '../shared/diaryReadShape';
 import { createActivationTracker } from '../shared/resumeWork';
+import { createHealthSyncQueue } from './services/healthLifecycle';
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
@@ -28,7 +29,7 @@ import { clearAvatarCache, setActiveAvatarCacheAccount } from './lib/avatarCache
 import { clearChatMediaCache, setActiveChatMediaCacheAccount } from './lib/chatMediaCache';
 import { clearPrivatePhotoCache, removeCachedPrivatePhoto, seedCachedPrivatePhoto, setActivePrivatePhotoCacheAccount } from './lib/privatePhotoCache';
 import { clearRoomCache } from './lib/roomCache';
-import { ageToSyncFromDob, diaryDateFor, diaryDayWindow, dynamicCalorieGoals, isValidWeightKg, mergeClaimedGuestPersonalInfo, mergeWeightsByHealthPriority, normalizeAppSettings, parsePersonalInfo, resolveDynamicCalories } from '../shared/appSettingsLogic';
+import { ageToSyncFromDob, diaryDateFor, diaryDayWindow, dynamicCalorieGoals, isValidWeightKg, latestPastWeight, mergeClaimedGuestPersonalInfo, mergeWeightsByHealthPriority, normalizeAppSettings, parsePersonalInfo, resolveDynamicCalories } from '../shared/appSettingsLogic';
 import { sha256 } from '../shared/sha256';
 import { shouldResetJourneyStart } from '../shared/journeyMode';
 import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/sounds';
@@ -249,12 +250,6 @@ function goalsForWeightChange(current: AccountData, profile: Profile): Goals {
     ? targetedGoals(current, profile, { weight: profile.weight })
     : calculateDailyTargets(profile);
 }
-function latestPastWeight(weights: readonly WeightLog[], today: string): WeightLog | undefined {
-  return [...weights]
-    .filter(entry => entry.date <= today && isValidWeightKg(entry.weight))
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .at(-1);
-}
 export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = useState<AccountData>(emptyAccount);
   const dataRef = useRef(data);
@@ -302,8 +297,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const healthSteps = healthStepsState && healthStepsState.owner === (user?.id ?? null) && healthStepsState.date === today
     ? healthStepsState.steps : null;
   const coachPending = useRef(false);
-  const healthSyncing = useRef(false);
-  const healthSyncQueued = useRef<{ manual: boolean; turn: number } | null>(null);
+  const healthSyncQueue = useRef<ReturnType<typeof createHealthSyncQueue> | null>(null);
+  if (!healthSyncQueue.current) healthSyncQueue.current = createHealthSyncQueue();
   const [foregroundTick, setForegroundTick] = useState(0);
   const revision = useRef(0);
   // A secure token and the persisted last user live in separate stores.
@@ -1563,15 +1558,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     if (turn !== revision.current) return;
     await syncHealthInternal(false).catch(() => undefined);
   }
-  async function syncHealthInternal(manual = true): Promise<void> {
-    if (healthSyncing.current) {
-      const queued = healthSyncQueued.current;
-      const sameTurn = queued && queued.turn === revision.current;
-      healthSyncQueued.current = { manual: Boolean((sameTurn && queued.manual) || manual), turn: revision.current };
-      return;
-    }
-    healthSyncing.current = true;
-    const owner = userRef.current?.id; const turn = revision.current;
+  function syncHealthInternal(manual = true): Promise<void> {
+    const owner = userRef.current?.id;
+    const turn = revision.current;
+    return healthSyncQueue.current!(turn, manual,
+      () => turn === revision.current && owner === userRef.current?.id,
+      force => runHealthSync(force, owner, turn));
+  }
+  async function runHealthSync(manual: boolean, owner: string | undefined, turn: number): Promise<void> {
     try {
       if (diaryBlockedRef.current === 'This account has been deleted.') {
         if (manual) throw new Error(diaryBlockedRef.current);
@@ -1657,15 +1651,6 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       if (turn === revision.current) setHealthSyncMessage(err instanceof Error ? err.message : `${HEALTH_PROVIDER_NAME} sync could not finish. Try again.`);
       if (manual) throw err;
-    } finally {
-      healthSyncing.current = false;
-      if (healthSyncQueued.current !== null) {
-        const queued = healthSyncQueued.current;
-        healthSyncQueued.current = null;
-        if (queued.turn === revision.current) {
-          void syncHealthInternal(queued.manual).catch(() => undefined);
-        }
-      }
     }
   }
   useEffect(() => {
@@ -1999,8 +1984,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           const rolledBack = withoutFailedMeals(dataRef.current, owner, turn);
           if (rolledBack === dataRef.current) return;
           apply(rolledBack);
-          if (owner) await AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
-          const persistedRollback = await persist(rolledBack, owner ? accountKey(owner) : GUEST_KEY).then(() => true, () => false);
+          // Register the rollback in the same turn as its optimistic
+          // apply, just like mutate(). Waiting for the dirty-marker
+          // write first lets a newer edit (or account-deletion barrier)
+          // enqueue ahead of this older snapshot and then be overwritten.
+          const dirtyWrite = owner
+            ? AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined)
+            : undefined;
+          const persistedRollback = await persist(rolledBack, owner ? accountKey(owner) : GUEST_KEY, dirtyWrite).then(() => true, () => false);
           if (persistedRollback) recordLastPersisted(owner, turn, rolledBack);
           if (owner && turn === revision.current) scheduleOracleSync(rolledBack);
         });

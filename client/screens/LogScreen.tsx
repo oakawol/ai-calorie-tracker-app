@@ -46,7 +46,7 @@ import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMulti
 import { changedExtraExceedsParent, estimateCapsForGrams, fiberExceedsCarbs, mealForNow, physicalNutritionError, resolveFiberGoalG, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { identifyMealPhoto, pollMealPhotoRefinement, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
-import { loggedMealUnchanged, refinedMultiplier, refinementDraftEdited, refinementNutritionEdited, scaledRefinedFood } from '../../shared/scannerRefinement';
+import { loggedMealUnchanged, refinedMultiplier, refinementDraftEdited, refinementNutritionEdited, scaledRefinedFood, waitForScannerRefinementTick } from '../../shared/scannerRefinement';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, normalizeBarcodeForLookup, searchFoods } from '../../src/services/openFoodFacts';
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
@@ -499,6 +499,7 @@ function PacketPhotoCard({ photo, number, label, onAdd, onReplace, onRemove }: {
 type AddMode = 'Photo' | 'Voice' | 'Search' | 'Barcode' | 'QuickAdd';
 type Unit = QuantityUnit;
 type PendingScannerRefinement = {
+  controller: AbortController;
   owner: string;
   original: Food;
   target: { date: string; meal: MealType };
@@ -756,6 +757,15 @@ export default function LogScreen() {
   const busySessionRef = useRef(0);
   const previewFingerprintRef = useRef('');
   const scannerRefinementsRef = useRef(new Map<string, PendingScannerRefinement>());
+  const cancelScannerRefinements = useCallback((keepPreviewId?: string, keepLogged = true) => {
+    for (const [id, record] of scannerRefinementsRef.current) {
+      if (id === keepPreviewId || (keepLogged && record.adding)) continue;
+      // Revoke ownership before waking the wait/poll and any late response.
+      scannerRefinementsRef.current.delete(id);
+      record.controller.abort();
+    }
+  }, []);
+  useEffect(() => () => cancelScannerRefinements(undefined, false), [cancelScannerRefinements]);
   const previewStateRef = useRef<{
     food: Food | null; editName: string; baseMacros: Macros; baseExtras: PreviewExtras;
     multiplier: number; unit: Unit; cookingStyle: CookingStyle; favorite: boolean;
@@ -856,7 +866,7 @@ export default function LogScreen() {
     if (previousOwnerRef.current === accountOwnerKey) return;
     previousOwnerRef.current = accountOwnerKey;
     previewSessionRef.current += 1;
-    scannerRefinementsRef.current.clear();
+    cancelScannerRefinements(undefined, false);
     busySessionRef.current = 0;
     closeFoodCamera();
     setMode(null);
@@ -884,7 +894,7 @@ export default function LogScreen() {
     setBarcodeLookupRunning(false);
     addingRef.current = false;
     setBusy(false);
-  }, [accountOwnerKey, aiProcessing, closeFoodCamera]);
+  }, [accountOwnerKey, aiProcessing, cancelScannerRefinements, closeFoodCamera]);
   useEffect(() => {
     if (!params.mode && !['breakfast', 'lunch', 'dinner', 'snack'].includes(params.meal ?? '')) {
       lastHandledDeepLinkRef.current = null;
@@ -1084,6 +1094,7 @@ export default function LogScreen() {
     // A new draft is a new session. A slow save or bookmark from
     // the old draft must never close or message over this one.
     previewSessionRef.current += 1;
+    cancelScannerRefinements(item.id);
     if (busySessionRef.current !== previewSessionRef.current) setBusy(false);
     // Missing wins from the first paint. Clear every stale copy
     // of an unknown nutrient so preview, per 100 g and save all
@@ -1569,8 +1580,9 @@ export default function LogScreen() {
       favorite,
     };
   };
-  const closePreview = () => {
+  const closePreview = (keepRefinementId?: string) => {
     previewSessionRef.current += 1;
+    cancelScannerRefinements(keepRefinementId);
     if (busySessionRef.current !== 0 && busySessionRef.current !== previewSessionRef.current) {
       busySessionRef.current = 0;
       setBusy(false);
@@ -1762,6 +1774,7 @@ export default function LogScreen() {
     const editingLogAtStart = editingLog;
     const jobOwner = accountOwnerKey;
     const target = currentScanTarget(previousFood);
+    cancelScannerRefinements();
     setFood(null);
     setMessage('');
     aiProcessing.startAiJob({
@@ -1822,17 +1835,18 @@ export default function LogScreen() {
   ) => {
     const refinementId = estimate.refinement_id;
     if (!refinementId) return;
-    const record: PendingScannerRefinement = { owner, original: item, target, photo };
+    scannerRefinementsRef.current.get(item.id)?.controller.abort();
+    const record: PendingScannerRefinement = { controller: new AbortController(), owner, original: item, target, photo };
     scannerRefinementsRef.current.set(item.id, record);
     const current = () => accountOwnerRef.current === owner && scannerRefinementsRef.current.get(item.id) === record;
     void (async () => {
       try {
         const deadline = Date.now() + 35000;
         while (Date.now() < deadline) {
-          await new Promise(resolve => setTimeout(resolve, 1500));
+          await waitForScannerRefinementTick(record.controller.signal);
           if (!current() || Date.now() >= deadline
             || (!record.adding && previewStateRef.current?.food?.id !== item.id)) return;
-          const result = await pollMealPhotoRefinement(refinementId);
+          const result = await pollMealPhotoRefinement(refinementId, record.controller.signal);
           if (!current() || Date.now() >= deadline) return;
           if (result.status === 'pending') continue;
           if (result.status !== 'done') return;
@@ -2683,13 +2697,13 @@ export default function LogScreen() {
         analyzePhoto(base64, dataUri);
       }}
     />}
-    <Modal visible={!!food && !foodCamera.open} transparent statusBarTranslucent animationType="fade" onRequestClose={closePreview}>
+    <Modal visible={!!food && !foodCamera.open} transparent statusBarTranslucent animationType="fade" onRequestClose={() => closePreview()}>
       <KeyboardAvoidingView behavior={chatKeyboardBehavior(Platform.OS)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
         <ScrollView style={{ maxHeight: '100%', width: '100%' }} contentContainerStyle={{ alignItems: 'center', paddingVertical: 4 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           <Card style={{ maxWidth: 500, width: '100%', gap: 13 }}>
             <View style={s.row}>
               <Text style={[s.eyebrow, { flex: 1, minWidth: 0 }]}>{editingLog ? 'EDIT LOGGED FOOD' : 'CONFIRM BEFORE YOU LOG'}</Text>
-              <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close preview" onPress={closePreview} style={{ width: 38, height: 38, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 999, backgroundColor: C.cardInner }}>
+              <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close preview" onPress={() => closePreview()} style={{ width: 38, height: 38, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 999, backgroundColor: C.cardInner }}>
                 <X color={C.muted} size={20} />
               </FeedbackPressable>
             </View>
@@ -2733,6 +2747,7 @@ export default function LogScreen() {
                 const transcriptText = editTranscript.trim();
                 const jobOwner = accountOwnerKey;
                 const target = lockedScanTarget ? { date: lockedScanTarget.date, meal: lockedScanTarget.meal } : null;
+                cancelScannerRefinements();
                 setFood(null);
                 setMessage('');
                 aiProcessing.startAiJob({
@@ -2865,6 +2880,7 @@ export default function LogScreen() {
                     + '. Preserve the edited quantity and manual edits unless the correction clearly changes them.';
                   const jobOwner = accountOwnerKey;
                   const target = lockedScanTarget ? { date: lockedScanTarget.date, meal: lockedScanTarget.meal } : null;
+                  cancelScannerRefinements();
                   setFood(null);
                   setMessage('');
                   aiProcessing.startAiJob({
@@ -3001,12 +3017,13 @@ export default function LogScreen() {
                 })
                 : false;
               const refinementMultiplierAtTap = multiplier;
-              closePreview();
+              // A logged, unchanged meal can still refine after the preview closes.
+              closePreview(refinementRecord && !refinementEdited ? item.id : undefined);
               setMode(null);
               setQuick({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
               setMessage('');
               const addPromise = n.addFood(foodToAdd, mealAtTap, dateAtTap);
-              if (refinementRecord) {
+              if (refinementRecord && !refinementEdited) {
                 refinementRecord.adding = {
                   snapshot: foodToAdd,
                   multiplier: refinementMultiplierAtTap,

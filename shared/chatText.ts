@@ -64,11 +64,18 @@ export function mergeChatMessages<T extends ChatMessageLike>(current: T[], incom
   current.forEach(message => add(message, false));
   incoming.forEach(message => add(message, true));
   let sorted = true;
-  for (let index = 1; index < merged.length; index += 1) {
-    if (merged[index - 1]!.createdAt > merged[index]!.createdAt) { sorted = false; break; }
+  if (merged.length > 1) {
+    let lastCreatedAt = merged[0]!.createdAt;
+    for (let index = 1; index < merged.length; index += 1) {
+      const createdAt = merged[index]!.createdAt;
+      if (lastCreatedAt > createdAt) { sorted = false; break; }
+      lastCreatedAt = createdAt;
+    }
   }
+  // With no accepted incoming items and no dropped duplicates, the
+  // unique prefix is precisely current, in the same order. Do not
+  // compare every identity a second time on a duplicate server refresh.
+  if (sorted && !changed && merged.length === current.length) return current;
   if (!sorted) merged.sort((a, b) => a.createdAt - b.createdAt);
-  if (!changed && merged.length === current.length
-    && merged.every((message, index) => message === current[index])) return current;
   return merged;
 }

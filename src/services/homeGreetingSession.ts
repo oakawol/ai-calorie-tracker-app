@@ -10,7 +10,7 @@ type Entry = {
   durable: boolean;
   load?: Promise<void>;
   write?: Promise<void>;
-  pending?: string | null;
+  pending?: HomeGreetingState | null;
   retired: boolean;
 };
 
@@ -68,7 +68,11 @@ export function createHomeGreetingSession(storage: Storage, random: () => number
         entry.pending = undefined;
         try {
           if (payload === null) await storage.removeItem(entry.key);
-          else if (!entry.retired) await storage.setItem(entry.key, payload);
+          else if (!entry.retired) {
+            // drawHomeGreeting returns a new immutable-by-convention deck.
+            // Coalesce snapshots before serialization, not just before I/O.
+            await storage.setItem(entry.key, JSON.stringify(payload));
+          }
         } catch { /* greetings remain available if local storage fails */ }
       }
     })();
@@ -89,7 +93,7 @@ export function createHomeGreetingSession(storage: Storage, random: () => number
       const draw = drawHomeGreeting(entry.state, gender, period, random);
       entry.state = draw.state;
       if (entry.durable) {
-        entry.pending = JSON.stringify(entry.state);
+        entry.pending = entry.state;
         drain(entry);
       }
       return draw;

@@ -1,5 +1,5 @@
 import { diaryValuesEqual } from './diaryMerge';
-import { foodHistoryKey } from './foodHistory';
+import { foodHistoryKey, sortRecentFoodHistory } from './foodHistory';
 import { scaleIngredientEstimates } from './ingredientEstimate';
 import { estimateCapsForGrams, mealForHour, scaleMacros } from './nutrition';
 import { validWaterMl } from './water';
@@ -878,10 +878,26 @@ export function updateFoodHistoryForEdit(
   const oldKey = historyKeyOf(before);
   const newKey = historyKeyOf(after);
   if (!oldKey || !newKey) return [...history];
-  const matches = (entry: FoodHistoryEntry, key: string) => entry.id === key || historyKeyOf(entry) === key;
+  // Legacy rows may have an old id, so keep the exact fallback rather
+  // than assuming every id was produced by the current history builder.
+  // The same row is probed by find/map/filter for both keys: hash once.
+  const historyKeys = new Map<FoodHistoryEntry, string | null>();
+  const matches = (entry: FoodHistoryEntry, key: string) => {
+    if (entry.id === key) return true;
+    if (!historyKeys.has(entry)) historyKeys.set(entry, historyKeyOf(entry));
+    return historyKeys.get(entry) === key;
+  };
   const oldEntry = history.find(entry => matches(entry, oldKey));
   const newEntry = oldKey === newKey ? oldEntry : history.find(entry => matches(entry, newKey));
-  const otherOldLogs = logsAfter.filter(log => log.id !== after.id && historyKeyOf(log) === oldKey).length;
+  // Same-identity edits (e.g. label extras and photo changes) retain
+  // the existing count, and an absent old entry has nothing to split.
+  // No reason to hash years of unrelated diary logs in either case.
+  let otherOldLogs = 0;
+  if (oldKey !== newKey && oldEntry) {
+    for (const log of logsAfter) {
+      if (log.id !== after.id && historyKeyOf(log) === oldKey) otherOldLogs++;
+    }
+  }
 
   let next: FoodHistoryEntry[];
   if (oldKey === newKey) {
@@ -929,7 +945,5 @@ export function updateFoodHistoryForEdit(
       return entry;
     });
   }
-  return next.sort((a, b) => Date.parse(b.lastLoggedAt) - Date.parse(a.lastLoggedAt)
-    || b.logCount - a.logCount
-    || a.id.localeCompare(b.id));
+  return sortRecentFoodHistory(next);
 }

@@ -1,6 +1,6 @@
 import { useStableAnimatedValue } from '../useStableAnimatedValue';
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Animated, Easing, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -44,6 +44,8 @@ import { useMotionAppState, useReducedMotion } from '../motionEnvironment';
 import { formatDistanceKm, formatWaterPairMl, homeNutrientValues } from '../../shared/appSettingsLogic';
 import { formatMacroPair } from '../../shared/macroFormat';
 import { playCelebrationChime } from '../../src/utils/sounds';
+
+type CelebrationVisit = { owner: string | undefined; today: string; visible: boolean };
 
 const MEALS: { id: MealType; label: string }[] = [
   { id: 'breakfast', label: 'Breakfast' },
@@ -177,13 +179,12 @@ export default function TodayScreen() {
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(false);
   const [sheet, setSheet] = useState<'resources' | 'rewards' | null>(null);
-  const [celebration, setCelebration] = useState<string | null>(null);
+  const [celebration, setCelebration] = useState<{ visit: CelebrationVisit; label: string } | null>(null);
   const celebrationBusyRef = useRef(false);
   const [celebrationRetry, setCelebrationRetry] = useState(0);
   const celebrationAttemptsRef = useRef({ key: '', count: 0 });
   const celebrationRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const celebrationMountedRef = useRef(true);
-  const celebrationScopeRef = useRef({ owner, today, completedGoals: '' });
   useEffect(() => {
     celebrationMountedRef.current = true;
     return () => {
@@ -274,7 +275,7 @@ export default function TodayScreen() {
   const goal = n.goals;
   const dayWaterLogs = useMemo(() => n.waterLogs.filter(l => l.date === today), [n.waterLogs, today]);
   const waterTotal = useMemo(() => waterTotalMl(dayWaterLogs, entries, today), [dayWaterLogs, entries, today]);
-  const waterFloor = waterIsFloor(entries);
+  const waterFloor = useMemo(() => waterIsFloor(entries), [entries]);
   const waterGoal = useMemo(() => resolveWaterGoalMl(n.profile, goal), [goal, n.profile]);
   // One fiber goal source: a custom profile goal wins over a stale
   // saved default, then the saved manual goal, then the formula.
@@ -314,10 +315,24 @@ export default function TodayScreen() {
   // (and marked seen) when this screen is actually visible. Recheck the
   // same scope after the native storage calls, not just when starting.
   const completedGoals = focused && foreground ? targets.filter(t => t.done).map(t => t.label).join('|') : '';
-  celebrationScopeRef.current = { owner, today, completedGoals };
-  useEffect(() => { setCelebration(null); }, [owner, today]);
+  const celebrationVisit = useMemo<CelebrationVisit>(() => ({ owner, today, visible: focused && foreground }), [owner, today, focused, foreground]);
+  const celebrationScopeRef = useRef({ visit: celebrationVisit, completedGoals });
+  useLayoutEffect(() => {
+    celebrationScopeRef.current = { visit: celebrationVisit, completedGoals };
+  }, [celebrationVisit, completedGoals]);
+  // A completed overlay belongs to this visible visit. Suppress it in
+  // the very first frame after switching tabs, days or account and do
+  // not replay it on a quick return. A→B→A gets a new visit object.
+  const visibleCelebration = celebration?.visit === celebrationVisit && celebrationVisit.visible ? celebration.label : null;
   useEffect(() => {
-    if (!completedGoals || celebration || celebrationBusyRef.current) return;
+    setCelebration(current => current?.visit === celebrationVisit ? current : null);
+    if (celebrationRetryTimerRef.current) {
+      clearTimeout(celebrationRetryTimerRef.current);
+      celebrationRetryTimerRef.current = null;
+    }
+  }, [celebrationVisit]);
+  useEffect(() => {
+    if (!completedGoals || visibleCelebration || celebrationBusyRef.current) return;
     if (celebrationRetryTimerRef.current) {
       clearTimeout(celebrationRetryTimerRef.current);
       celebrationRetryTimerRef.current = null;
@@ -330,8 +345,7 @@ export default function TodayScreen() {
     let retryNeeded = false;
     const storageKey = 'oakawol.phase1.goalCelebrations.' + (owner ?? 'guest') + '.' + today;
     const scopeChanged = () => {
-      const scope = celebrationScopeRef.current;
-      return scope.owner !== owner || scope.today !== today;
+      return celebrationScopeRef.current.visit !== celebrationVisit;
     };
     void (async () => {
       try {
@@ -359,7 +373,7 @@ export default function TodayScreen() {
           return;
         }
         celebrationAttemptsRef.current = { key: queueKey, count: 0 };
-        setCelebration(next);
+        setCelebration({ visit: celebrationVisit, label: next });
         void hapticGoalCelebration();
         void playCelebrationChime();
       } catch {
@@ -367,7 +381,7 @@ export default function TodayScreen() {
       } finally {
         celebrationBusyRef.current = false;
         const scope = celebrationScopeRef.current;
-        const currentQueueKey = `${scope.owner ?? 'guest'}:${scope.today}:${scope.completedGoals}`;
+        const currentQueueKey = `${scope.visit.owner ?? 'guest'}:${scope.visit.today}:${scope.completedGoals}`;
         if (retryNeeded && celebrationAttemptsRef.current.key !== currentQueueKey) {
           celebrationAttemptsRef.current = { key: currentQueueKey, count: 0 };
         }
@@ -384,12 +398,12 @@ export default function TodayScreen() {
         }
       }
     })();
-  }, [celebration, celebrationRetry, completedGoals, owner, today]);
+  }, [celebrationVisit, celebrationRetry, completedGoals, owner, today, visibleCelebration]);
   useEffect(() => {
-    if (!celebration) return;
-    const timer = setTimeout(() => setCelebration(null), 2400);
+    if (!visibleCelebration) return;
+    const timer = setTimeout(() => setCelebration(current => current?.visit === celebrationVisit && current.label === visibleCelebration ? null : current), 2400);
     return () => clearTimeout(timer);
-  }, [celebration]);
+  }, [celebrationVisit, visibleCelebration]);
   const left = Math.round(goal.calories - total.calories);
   const zoneLabel = n.profile.goal === 'gain' ? 'Muscle Gain Zone' : n.profile.goal === 'maintain' ? 'Maintenance Zone' : 'Fat Loss Zone';
   const zoneMax = Math.max(goal.calories * 1.25, total.calories * 1.05, 1);
@@ -600,10 +614,10 @@ export default function TodayScreen() {
       </Deferred>
 
     </Page>
-    {!!celebration && <View pointerEvents="none" accessibilityLiveRegion="polite" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 80, elevation: 80, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}>
+    {!!visibleCelebration && <View pointerEvents="none" accessibilityLiveRegion="polite" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 80, elevation: 80, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}>
       <View style={{ width: '100%', maxWidth: 330, alignItems: 'center', gap: 4, borderRadius: 30, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, paddingHorizontal: 22, paddingTop: 14, paddingBottom: 20 }}>
         <PhaseOneAnimation kind="goalCelebration" size={168} active loop={false} fallback={<Sparkles color={C.green} size={64} />} />
-        <Text style={{ color: C.text, fontSize: 22, lineHeight: 28, fontWeight: '900', textAlign: 'center' }}>{celebration} goal complete</Text>
+        <Text style={{ color: C.text, fontSize: 22, lineHeight: 28, fontWeight: '900', textAlign: 'center' }}>{visibleCelebration} goal complete</Text>
         <Text style={[s.sub, { textAlign: 'center' }]}>Beautiful work. This one is yours.</Text>
       </View>
     </View>}

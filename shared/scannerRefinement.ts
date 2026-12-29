@@ -156,3 +156,18 @@ export function refinedMultiplier(original: Food, refined: Food, multiplier: num
   const refinedGrams = quantityBase(refined).grams;
   return originalGrams && refinedGrams ? mult * originalGrams / refinedGrams : mult;
 }
+
+/** Stop waiting as soon as an abandoned preview is cancelled. */
+export function waitForScannerRefinementTick(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, 1500);
+    signal.addEventListener('abort', finish, { once: true });
+    if (signal.aborted) finish();
+  });
+}

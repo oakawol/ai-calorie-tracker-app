@@ -4555,12 +4555,16 @@ function readUpdateManifest(manifestPath) {
   try { stat = fs.statSync(manifestPath); } catch { return null; }
   if (!stat.isFile()) return null;
   const cached = updateManifestCache.get(manifestPath);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached;
+  // A release publisher may preserve timestamp and length across an
+  // atomic replacement. File identity and ctime prevent serving the old
+  // OTA manifest indefinitely after that replacement.
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size
+    && cached.ctimeMs === stat.ctimeMs && cached.dev === stat.dev && cached.ino === stat.ino) return cached;
   let manifestText;
   try { manifestText = fs.readFileSync(manifestPath, 'utf8'); } catch { return null; }
   let manifest = null;
   try { manifest = JSON.parse(manifestText); } catch { manifest = null; }
-  const entry = { mtimeMs: stat.mtimeMs, size: stat.size, manifestText, manifest };
+  const entry = { mtimeMs: stat.mtimeMs, size: stat.size, ctimeMs: stat.ctimeMs, dev: stat.dev, ino: stat.ino, manifestText, manifest };
   updateManifestCache.delete(manifestPath);
   updateManifestCache.set(manifestPath, entry);
   while (updateManifestCache.size > 8) {
@@ -9668,14 +9672,7 @@ function closeCoachVoiceSockets(userId, sessionHash = null) {
   }
 }
 function coachVoiceDay(timestamp = now()) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date(timestamp));
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
+  return istChatDay(new Date(timestamp));
 }
 function reserveCoachVoiceSession(day, userId) {
   db.prepare('INSERT INTO coach_voice_usage (day, user_id, sessions, seconds) VALUES (?, ?, 1, 0) ON CONFLICT(day, user_id) DO UPDATE SET sessions = sessions + 1')

@@ -104,12 +104,12 @@ function assertFiberSugarKnownOrHonestlyUnknown(estimate: ScannerEstimate): void
 }
 
 /** A recording stays on this device until the user explicitly requests an estimate. */
-export async function audioUriToPayload(uri: string, mimeType?: string): Promise<VoiceAudioPayload> {
+export async function audioUriToPayload(uri: string, mimeType?: string, externalSignal?: AbortSignal): Promise<VoiceAudioPayload> {
   if (typeof uri !== 'string' || !uri) throw new Error('No recording is available. Please record your meal again.');
   // The recorder queues its next operation behind conversion and file cleanup.
   // Native reads and even a web FileReader can stall after fetch has resolved.
   return runUntilInterrupted((signal, check) => readRecording(uri, mimeType, signal, check),
-    15000, undefined, 'The recording could not be read. Please record your meal again.');
+    15000, externalSignal, 'The recording could not be read. Please record your meal again.');
 }
 
 async function readRecording(uri: string, mimeType: string | undefined, signal: AbortSignal, check: () => void): Promise<VoiceAudioPayload> {

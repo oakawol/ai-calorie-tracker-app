@@ -10,6 +10,7 @@ const PHONE_SPRITE = require('../assets/sprites/greeting-phone.webp');
 const HOME_POSES = require('../assets/sprites/greeting-poses.webp');
 const TYPING_MS = 660;
 const REVEAL_MS = 180;
+const REVEAL_WATCHDOG_MS = TYPING_MS + REVEAL_MS + 250;
 const MASCOT_SIZE = 44;
 type GreetingSelection = { scope: string; sequence: number; draw: HomeGreetingDraw };
 
@@ -78,8 +79,19 @@ const GreetingPresentation = memo(function GreetingPresentation({ draw, active, 
       Animated.timing(dots, { toValue: 1, duration: TYPING_MS, easing: Easing.linear, useNativeDriver: true, isInteraction: false }),
       Animated.timing(reveal, { toValue: 1, duration: REVEAL_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true, isInteraction: false }),
     ]);
-    animation.start(({ finished }) => { if (alive && finished) setTyping(false); });
-    return () => { alive = false; animation.stop(); dots.stopAnimation(); reveal.stopAnimation(); };
+    // A native animation can be interrupted or fail to deliver completion.
+    // Never leave the mascot covering the greeting indefinitely. Cleanup
+    // disarms the old visit before stop() can invoke its callback.
+    let settled = false;
+    const finish = () => {
+      if (!alive || settled) return;
+      settled = true;
+      clearTimeout(watchdog);
+      setTyping(false);
+    };
+    const watchdog = setTimeout(finish, REVEAL_WATCHDOG_MS);
+    animation.start(finish);
+    return () => { alive = false; clearTimeout(watchdog); animation.stop(); dots.stopAnimation(); reveal.stopAnimation(); };
   }, [animated, dots, reveal, typing]);
 
   return (

@@ -564,6 +564,26 @@ export function fresherMessage<T extends CacheMessageLike>(local: T, fetched: T)
   return plainValuesEqual(local, fetched) ? local : fetched;
 }
 
+// Unlike a creation event, a socket mutation may update mutable fields.
+// But a newer history/HTTP snapshot can already be on screen when an
+// older frame arrives. Only reject proven older snapshots; an equal
+// version may carry fresh reactions or link metadata, a delete always
+// wins, and failed media can legitimately restart processing.
+export function isStaleRoomMessageUpdate(
+  local: CacheMessageLike | null | undefined,
+  incoming: CacheMessageLike,
+): boolean {
+  if (!local || local.id !== incoming.id || local.roomId !== incoming.roomId || incoming.deleted) return false;
+  if (local.deleted) return true;
+  const localEdited = local.editedAt ?? 0;
+  const incomingEdited = incoming.editedAt ?? 0;
+  if (localEdited !== incomingEdited) return localEdited > incomingEdited;
+  const localGame = local.game?.version ?? 0;
+  const incomingGame = incoming.game?.version ?? 0;
+  if (localGame !== incomingGame) return localGame > incomingGame;
+  return local.mediaStatus === 'ready' && incoming.mediaStatus === 'processing';
+}
+
 // A historical page may contain messages not loaded when a socket
 // edit/hide arrived. Only reconcile IDs actually returned by the
 // page: never append an unrelated edit from the opening fence.
@@ -771,6 +791,98 @@ export function applyMessageToRooms<R extends CacheRoomLike, M extends CacheMess
   });
 }
 
+// A hide-for-me arrives on both HTTP and the socket. Keep an idempotent
+// unread contribution while hidden, but allow a real Undo to restore it.
+// A permanent delete/retention tombstone must never be undone by a late
+// hide-for-me response. Pending visibility tickets remember any opposite
+// socket transition while their HTTP request is in flight.
+export function createRoomRemovalTracker() {
+  type Visibility = 'hidden' | 'visible' | 'deleted';
+  type Ticket = { last?: Visibility; generation: number };
+  const keyOf = (roomId: string, id: string) => JSON.stringify([roomId, id]);
+  const deleted = new Set<string>(); // Same account-session lifetime as the original deletion registry.
+  const hidden = new Map<string, number>();
+  const pending = new Map<string, Set<Ticket>>();
+  let revision = 0;
+  let generation = 0;
+  const observe = (key: string, visibility: Visibility) => {
+    for (const ticket of pending.get(key) ?? []) ticket.last = visibility;
+  };
+  const trimHidden = (protect?: string) => {
+    if (hidden.size <= 1000) return;
+    // Keep pending HTTP identities pinned even in an unusual large burst.
+    for (const key of hidden.keys()) {
+      if (key === protect || pending.has(key)) continue;
+      hidden.delete(key);
+      if (hidden.size <= 1000) break;
+    }
+  };
+  return {
+    hasDeleted(roomId: string, id: string) { return deleted.has(keyOf(roomId, id)); },
+    revision() { return revision; },
+    hasHidden() { return hidden.size > 0; },
+    // Retention cleanup already fences the cache and search. It only needs
+    // an additional final stamp when a reversible hide/Undo could race it;
+    // don't retain every automatically expired message ID for the session.
+    needsRetentionStamp(roomId: string, id: string) {
+      const key = keyOf(roomId, id);
+      return hidden.has(key) || pending.has(key);
+    },
+    remove(roomId: string, id: string, kind: 'hidden' | 'deleted'): boolean {
+      const key = keyOf(roomId, id);
+      if (deleted.has(key)) return false;
+      const alreadyHidden = hidden.has(key);
+      if (kind === 'deleted') {
+        deleted.add(key);
+        hidden.delete(key);
+      } else if (!alreadyHidden) {
+        hidden.set(key, ++revision);
+      }
+      observe(key, kind);
+      trimHidden();
+      return !alreadyHidden;
+    },
+    restore(roomId: string, id: string): boolean {
+      const key = keyOf(roomId, id);
+      if (deleted.has(key)) return false;
+      hidden.delete(key);
+      observe(key, 'visible');
+      return true;
+    },
+    // An authoritative server read begun after this hide can show the row
+    // restored even if this phone missed the Undo while disconnected.
+    // Older in-flight snapshots must not clear the duplicate guard.
+    confirmVisible(roomId: string, id: string, readRevision: number): void {
+      if (!hidden.size) return;
+      const key = keyOf(roomId, id);
+      const stamp = hidden.get(key);
+      if (stamp !== undefined && stamp <= readRevision && !pending.has(key)) hidden.delete(key);
+    },
+    beginVisibility(roomId: string, id: string, desired: 'hidden' | 'visible') {
+      const key = keyOf(roomId, id);
+      const ticket: Ticket = { generation };
+      let tickets = pending.get(key);
+      if (!tickets) { tickets = new Set(); pending.set(key, tickets); }
+      tickets.add(ticket);
+      let settled = false;
+      const finish = () => {
+        if (settled) return false;
+        settled = true;
+        tickets.delete(ticket);
+        if (!tickets.size && pending.get(key) === tickets) pending.delete(key);
+        trimHidden(key);
+        return ticket.generation === generation && !deleted.has(key)
+          && (!ticket.last || ticket.last === desired);
+      };
+      return { finish };
+    },
+    clear() {
+      generation += 1;
+      deleted.clear(); hidden.clear(); pending.clear(); revision = 0;
+    },
+  };
+}
+
 export interface RemovedUnreadInfo {
   me?: string;
   message?: CacheMessageLike | null;
@@ -868,6 +980,8 @@ export function applyMessageUpdateToRooms<R extends CacheRoomLike, M extends Cac
     if (room.id !== message.roomId) return room;
     const isLast = room.lastMessage?.id === message.id;
     const previous = info?.message ?? (isLast ? room.lastMessage : null);
+    if (isStaleRoomMessageUpdate(previous, message)
+      || (isLast && isStaleRoomMessageUpdate(room.lastMessage, message))) return room;
     let counts: { unread: number; mentionUnread: number };
     if (message.deleted) {
       counts = removedCounts(room, message.id, { ...info, message: previous ?? message });

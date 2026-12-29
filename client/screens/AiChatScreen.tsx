@@ -1975,9 +1975,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           showAfterMs: 2200,
           resultRoute: '/chat?coach=1',
           task: async signal => {
-            const payload = await consumeCoachDictationAudio(recordedUri, audioUriToPayload, deleteCoachDictationFile);
+            const payload = await consumeCoachDictationAudio(recordedUri, uri => audioUriToPayload(uri, undefined, signal), deleteCoachDictationFile);
             return oracleTranscribeChatAudio(payload.mimeType, payload.audioBase64, signal);
           },
+          onSkippedTask: () => deleteCoachDictationFile(recordedUri),
           onResult: transcript => {
             if (!currentJob()) return;
             dictationJobRef.current = null;

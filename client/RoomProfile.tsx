@@ -6,7 +6,6 @@ import {
   Linking,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   Share,
   StyleSheet,
@@ -30,13 +29,14 @@ import Palette from 'lucide-react-native/icons/palette';
 import Play from 'lucide-react-native/icons/play';
 import Search from 'lucide-react-native/icons/search';
 import UserRound from 'lucide-react-native/icons/user-round';
-import X from 'lucide-react-native/icons/x';
 import { dmChatTheme } from '../shared/chatContrast';
 import { CHAT_PROFILE_TABS, memberDisplayName, roomLibraryLinkEntries, type RoomLibraryKind } from '../shared/chatProfile';
 import { linkPreviewImageVersion } from '../shared/linkPreview';
-import { EmptyState, MotionPressable, FeedbackPressable } from './Motion';
+import { advanceRoomLibraryCursor, mergeRoomLibraryPage, visibleRoomLibraryRows } from '../shared/roomLibraryPage';
+import { EmptyState, FeedbackPressable } from './Motion';
 import {
   downloadRoomDocument,
+  evictCachedRoomThumb,
   roomImageThumbDataUri,
   roomMediaThumbCachedUriSync,
   roomLibrary,
@@ -52,7 +52,7 @@ import ProfileAvatar from './ProfileAvatar';
 import FastImage from './FastImage';
 import RoomVideoModal from './RoomVideoModal';
 import { chatKeyboardBehavior } from '../shared/chatKeyboard';
-import { activeChatMediaCacheAccount } from '../src/lib/chatMediaCache';
+import { activeChatMediaCacheAccount, captureChatMediaSession } from '../src/lib/chatMediaCache';
 
 export type SharedPhotoGallerySeed = { items: RoomMessage[]; cursor: string | null; hasMore: boolean; photoTotal?: number };
 
@@ -132,22 +132,55 @@ function MediaThumb({ roomId, message, size, onPress }: {
   onPress: () => void;
 }) {
   const dm = dmChatTheme(useColorScheme());
-  const [uri, setUri] = useState<string | null>(() => roomMediaThumbCachedUriSync(roomId, message) ?? null);
+  const messageRef = useRef(message);
+  messageRef.current = message;
+  const [thumb, setThumb] = useState(() => ({ uri: roomMediaThumbCachedUriSync(roomId, message) ?? null }));
+  const [retry, setRetry] = useState(0);
+  const mounted = useRef(true);
+  const session = useMemo(captureChatMediaSession, []);
+  const handled = useRef<typeof thumb | null>(null);
+  const shown = useRef(thumb);
+  shown.current = thumb;
+  const uri = thumb.uri;
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   useEffect(() => {
     let live = true;
-    const saved = roomMediaThumbCachedUriSync(roomId, message) ?? null;
-    // Same value returns the current state, so mounting with the
-    // cached thumb already on screen does not render a second time.
-    if (saved) { setUri(current => (current === saved ? current : saved)); return () => { live = false; }; }
-    setUri(current => (current === null ? current : null));
-    const load = message.kind === 'video' ? roomVideoThumbDataUri : roomImageThumbDataUri;
-    void load(roomId, message.id, message)
-      .then(next => {
-        if (live) setUri(next);
-      })
-      .catch(() => undefined);
+    const current = messageRef.current;
+    const isCurrent = () => live && session();
+    if (!isCurrent()) return;
+    const saved = roomMediaThumbCachedUriSync(roomId, current) ?? null;
+    if (saved) {
+      setThumb(value => value.uri === saved ? value : { uri: saved });
+      return () => { live = false; };
+    }
+    setThumb(value => value.uri === null ? value : { uri: null });
+    // Processing/failed videos may not have a server thumbnail yet. Do not
+    // fill the limited shared download queue with requests that cannot succeed.
+    if (current.kind !== 'video' || (current.mediaStatus !== 'processing' && current.mediaStatus !== 'failed')) {
+      const load = current.kind === 'video' ? roomVideoThumbDataUri : roomImageThumbDataUri;
+      void load(roomId, current.id, current).then(next => {
+        if (isCurrent()) setThumb(value => value.uri === next ? value : { uri: next });
+      }).catch(() => undefined);
+    }
     return () => { live = false; };
-  }, [message, message.id, message.kind, roomId]);
+  }, [message.id, message.kind, message.mediaStatus, retry, roomId, session]);
+  const onImageError = () => {
+    // One decode event may be delivered twice. Ignore old views/account
+    // sessions, never evict a newly replaced thumb from an old callback.
+    if (!mounted.current || !session() || !thumb.uri || shown.current !== thumb || handled.current === thumb) return;
+    handled.current = thumb;
+    const current = messageRef.current;
+    const cached = roomMediaThumbCachedUriSync(roomId, current);
+    if (cached && cached !== thumb.uri) { setThumb({ uri: cached }); return; }
+    evictCachedRoomThumb(roomId, current);
+    setThumb({ uri: null });
+    // A corrupt thumbnail should recover while still visible, but a broken
+    // media file must not become a perpetual network/decode retry loop.
+    if (retry < 1) setRetry(value => value + 1);
+  };
   return (
     <FeedbackPressable
       accessibilityLabel={message.kind === 'video' ? 'Open video full screen' : 'Open photo full screen'}
@@ -155,7 +188,7 @@ function MediaThumb({ roomId, message, size, onPress }: {
       style={{ width: size, height: size, borderRadius: 12, backgroundColor: dm.surfaceStrong, overflow: 'hidden' }}
     >
       {uri ? (
-        <FastImage uri={uri} resizeMode="cover" style={{ width: size, height: size }} />
+        <FastImage uri={uri} recyclingKey={`${roomId}|${message.id}|${retry}`} resizeMode="cover" style={{ width: size, height: size }} onError={onImageError} />
       ) : (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <ImageIcon size={26} color={dm.muted} />
@@ -224,7 +257,13 @@ export default function RoomProfile({
     links: emptyLibrary(),
   });
   const libraryRef = useRef(library);
-  libraryRef.current = library;
+  const publishLibrary = useCallback((update: (state: Record<RoomLibraryKind, LibraryState>) => Record<RoomLibraryKind, LibraryState>) => {
+    const next = update(libraryRef.current);
+    // Keep the paging cursor current even if another onEndReached arrives
+    // before React commits the state from the previous request.
+    libraryRef.current = next;
+    setLibrary(next);
+  }, []);
   const [showNicknames, setShowNicknames] = useState(false);
   const [nicknameDrafts, setNicknameDrafts] = useState<Record<string, string>>({});
   const [savingNickname, setSavingNickname] = useState('');
@@ -239,10 +278,15 @@ export default function RoomProfile({
   }, [videoMessage, videoSelection]);
   const librarySeqRef = useRef<Record<RoomLibraryKind, number>>({ documents: 0, media: 0, links: 0 });
   const libraryInFlightRef = useRef<Record<RoomLibraryKind, number | null>>({ documents: null, media: null, links: null });
+  const libraryAbortRef = useRef<Record<RoomLibraryKind, AbortController | null>>({ documents: null, media: null, links: null });
   const mountedRef = useRef(true);
   useLayoutEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    const aborts = libraryAbortRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const controller of Object.values(aborts)) controller?.abort();
+    };
   }, []);
   const ownerRef = useRef(me);
   ownerRef.current = me;
@@ -270,19 +314,23 @@ export default function RoomProfile({
   const libraryRevisionValueRef = useRef(libraryRevision);
   libraryRevisionValueRef.current = libraryRevision;
 
-  const loadLibrary = useCallback(async (kind: RoomLibraryKind, reset = false, preserve = false) => {
-    if (!visibleRef.current || !mountedRef.current) return;
+  const loadLibrary = useCallback(async (kind: RoomLibraryKind, reset = false, preserve = false, retry = false) => {
+    if (!visibleRef.current || !mountedRef.current || ownerRef.current !== me || roomIdRef.current !== room.id) return;
     const current = libraryRef.current[kind];
-    if (!reset && (libraryInFlightRef.current[kind] !== null || current.loading || (current.loaded && !current.hasMore))) return;
+    if (!reset && (libraryInFlightRef.current[kind] !== null || current.loading || (current.loaded && !current.hasMore) || (!!current.error && !retry))) return;
     const seq = ++librarySeqRef.current[kind];
+    libraryAbortRef.current[kind]?.abort();
+    const controller = new AbortController();
+    libraryAbortRef.current[kind] = controller;
     // FlatList can deliver repeated onEndReached before the loading render commits.
     libraryInFlightRef.current[kind] = seq;
     const targetRoomId = room.id;
     const targetAccount = activeChatMediaCacheAccount();
-    const isCurrent = () => mountedRef.current && visibleRef.current
+    const accountCurrent = captureChatMediaSession();
+    const isCurrent = () => mountedRef.current && visibleRef.current && accountCurrent() && !controller.signal.aborted
       && ownerRef.current === me && activeChatMediaCacheAccount() === targetAccount
       && roomIdRef.current === targetRoomId && librarySeqRef.current[kind] === seq;
-    setLibrary(state => ({
+    publishLibrary(state => ({
       ...state,
       [kind]: {
         ...state[kind],
@@ -293,19 +341,19 @@ export default function RoomProfile({
       },
     }));
     try {
-      const result = await roomLibrary(targetRoomId, kind, reset ? null : current.cursor);
+      const cursor = reset ? null : current.cursor;
+      const result = await roomLibrary(targetRoomId, kind, cursor, { signal: controller.signal });
       if (!isCurrent()) return;
-      const available = result.items.filter(item => !item.deleted && isMessageAvailableRef.current(item.id));
+      const nextCursor = advanceRoomLibraryCursor(cursor, result.nextCursor, result.hasMore);
       // Virtualized MediaThumb rows load their own thumbnails. Do not
       // prime original images/videos merely because the library opened.
-      setLibrary(state => {
-        const old = reset ? [] : state[kind].items.filter(item => !item.deleted && isMessageAvailableRef.current(item.id));
-        const known = new Set(old.map(item => item.id));
+      publishLibrary(state => {
+        const old = reset ? [] : state[kind].items;
         return {
           ...state,
           [kind]: {
-            items: [...old, ...available.filter(item => !known.has(item.id) && isMessageAvailableRef.current(item.id))],
-            cursor: result.nextCursor,
+            items: mergeRoomLibraryPage(old, result.items, targetRoomId, isMessageAvailableRef.current),
+            cursor: nextCursor,
             hasMore: result.hasMore,
             photoTotal: reset ? result.photoTotal : state[kind].photoTotal,
             loading: false,
@@ -316,7 +364,7 @@ export default function RoomProfile({
       });
     } catch (error) {
       if (!isCurrent()) return;
-      setLibrary(state => ({
+      publishLibrary(state => ({
         ...state,
         [kind]: {
           ...state[kind],
@@ -328,15 +376,16 @@ export default function RoomProfile({
       }));
     } finally {
       if (libraryInFlightRef.current[kind] === seq) libraryInFlightRef.current[kind] = null;
+      if (libraryAbortRef.current[kind] === controller) libraryAbortRef.current[kind] = null;
     }
-  }, [me, room.id]);
+  }, [me, publishLibrary, room.id]);
 
   const retryLibrary = useCallback((kind: RoomLibraryKind) => {
     const failed = libraryRef.current[kind];
     // Retrying a later page must not restart at the newest items and throw away
     // every previously loaded page. A refresh failure still retries the head.
     if (!failed.error || libraryInFlightRef.current[kind] !== null) return;
-    void loadLibrary(kind, failed.failedPage !== 'next', true);
+    void loadLibrary(kind, failed.failedPage !== 'next', true, true);
   }, [loadLibrary]);
 
   // Closing or changing room/account must invalidate every pending library
@@ -346,6 +395,8 @@ export default function RoomProfile({
     for (const kind of kinds) {
       librarySeqRef.current[kind] += 1;
       libraryInFlightRef.current[kind] = null;
+      libraryAbortRef.current[kind]?.abort();
+      libraryAbortRef.current[kind] = null;
     }
     documentOpenSeqRef.current += 1;
     openingDocumentRef.current = '';
@@ -354,12 +405,11 @@ export default function RoomProfile({
     setShowNicknames(false);
     setVideoMessage(null);
     const empty = { documents: emptyLibrary(), media: emptyLibrary(), links: emptyLibrary() };
-    libraryRef.current = empty;
-    setLibrary(empty);
+    publishLibrary(() => empty);
     if (!visible) return;
     libraryRevisionRef.current = libraryRevisionValueRef.current;
     void loadLibrary('media', true);
-  }, [loadLibrary, room.id, visible]);
+  }, [loadLibrary, publishLibrary, room.id, visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -417,7 +467,7 @@ export default function RoomProfile({
     if (next === tab) return;
     void hapticTabSelect();
     setTab(next);
-    if (!libraryRef.current[next].loaded) void loadLibrary(next, true);
+    if (!libraryRef.current[next].loaded && libraryInFlightRef.current[next] === null) void loadLibrary(next, true);
   }, [loadLibrary, tab]);
 
   const saveNickname = async (member: RoomMember, forcedNickname?: string) => {
@@ -521,7 +571,7 @@ export default function RoomProfile({
     setVideoMessage(message);
   }, [me, room.id]);
 
-  const current = { ...library[tab], items: library[tab].items.filter(messageAvailable) };
+  const current = { ...library[tab], items: visibleRoomLibraryRows(library[tab].items, messageAvailable) };
   const linkEntries = useMemo(() => !visible || tab !== 'links' ? [] : current.items.flatMap(message =>
     roomLibraryLinkEntries(message).map(entry => ({
       key: `${message.id}:${entry.url}`,
@@ -738,6 +788,7 @@ export default function RoomProfile({
   const listContentStyle = useMemo(() => ({ paddingBottom: insets.bottom + 18 }), [insets.bottom]);
   const renderMediaItem = useCallback(({ item }: { item: RoomMessage }) => (
     <MediaThumb
+      key={`${me}|${room.id}|${item.id}|${item.kind}`}
       roomId={room.id}
       message={item}
       size={mediaSize}

@@ -789,7 +789,13 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
           uri = readCoachDictationUri(take.recorder, take.uri);
           if (!uri || uri === take.priorUri) throw new Error('No recording is available. Please record your meal again.');
           if (generation !== generationRef.current) return null;
-          return await audioUriToPayload(uri);
+          const readRequest = new AbortController();
+          voiceRequestRef.current = readRequest;
+          try {
+            return await audioUriToPayload(uri, undefined, readRequest.signal);
+          } finally {
+            if (voiceRequestRef.current === readRequest) voiceRequestRef.current = null;
+          }
         } finally {
           const recordedUri = uri ?? readCoachDictationUri(take.recorder, take.uri);
           if (recordedUri && recordedUri !== take.priorUri) await discardRecordedUri(recordedUri);

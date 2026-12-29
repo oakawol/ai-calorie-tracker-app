@@ -223,33 +223,44 @@ export function chatMediaCacheFilesToPrune<T extends ChatMediaCacheFileLike>(
   const parsed = files
     .map(file => ({ file, meta: parseChatMediaCacheFileName(file.name) }))
     .filter((entry): entry is { file: T; meta: ParsedChatMediaCacheFile } => Boolean(entry.meta));
-  const groups = new Map<string, typeof parsed>();
+  return chatMediaCacheParsedFilesToPrune(parsed, limit);
+}
+
+// A native cache maintenance pass already read the filename and its
+// effective in-memory access stamp. Reuse that metadata rather than
+// rebuilding artificial names or repeatedly scanning a group's entries
+// from the sort comparator.
+export function chatMediaCacheParsedFilesToPrune<T>(
+  parsed: readonly { file: T; meta: ParsedChatMediaCacheFile }[],
+  limit = CHAT_MEDIA_CACHE_LIMIT,
+): T[] {
+  type Group = { entries: { file: T; meta: ParsedChatMediaCacheFile }[]; newest: number; created: number };
+  const groups = new Map<string, Group>();
   for (const entry of parsed) {
     const groupKey = chatMediaCacheIdentityGroup(entry.meta.identity);
-    const group = groups.get(groupKey) ?? [];
-    group.push(entry);
-    groups.set(groupKey, group);
+    const group = groups.get(groupKey);
+    if (group) {
+      group.entries.push(entry);
+      group.newest = Math.max(group.newest, entry.meta.lastAccessAt);
+      group.created = Math.max(group.created, entry.meta.createdAt);
+    } else {
+      groups.set(groupKey, { entries: [entry], newest: entry.meta.lastAccessAt, created: entry.meta.createdAt });
+    }
   }
-  const ranked = [...groups.values()].sort((a, b) => {
-    const newest = (group: typeof parsed) => Math.max(...group.map(entry => entry.meta.lastAccessAt));
-    const created = (group: typeof parsed) => Math.max(...group.map(entry => entry.meta.createdAt));
-    return newest(b) - newest(a) || created(b) - created(a);
-  });
+  const ranked = [...groups.values()].sort((a, b) => b.newest - a.newest || b.created - a.created);
   const prune: T[] = [];
-  ranked.forEach((group, index) => {
+  ranked.forEach(({ entries }, index) => {
     if (index >= Math.max(0, limit)) {
-      group.forEach(entry => prune.push(entry.file));
+      entries.forEach(entry => prune.push(entry.file));
       return;
     }
     const seenRoles = new Set<string>();
-    [...group]
-      .sort((a, b) => b.meta.lastAccessAt - a.meta.lastAccessAt
-        || b.meta.createdAt - a.meta.createdAt)
-      .forEach(entry => {
-        const role = entry.meta.role ?? 'original';
-        if (seenRoles.has(role)) prune.push(entry.file);
-        else seenRoles.add(role);
-      });
+    entries.sort((a, b) => b.meta.lastAccessAt - a.meta.lastAccessAt
+      || b.meta.createdAt - a.meta.createdAt).forEach(entry => {
+      const role = entry.meta.role ?? 'original';
+      if (seenRoles.has(role)) prune.push(entry.file);
+      else seenRoles.add(role);
+    });
   });
   return prune;
 }
@@ -274,40 +285,58 @@ export function selectChatMediaCacheWindow<T extends ChatMediaCacheCandidate>(
     if (message.kind === 'video' && (message.mediaStatus === 'processing' || message.mediaStatus === 'failed')) continue;
     available.set(message.id, message);
   }
-  const unique = [...available.values()];
-  // Strict 3-tier total order matching compareMessageOrder:
-  // rank 0 (!queued && finite seq), rank 1 (!queued && no finite seq), rank 2 (queued).
-  // Keep rank order 0, 1, 2 while inverting finite seq/createdAt for newest first.
-  const rankOf = (message: T): 0 | 1 | 2 => {
-    if (message.queued) return 2;
-    return typeof message.seq === 'number' && Number.isFinite(message.seq) ? 0 : 1;
-  };
-  const finiteTime = (value: number): number => (
-    typeof value === 'number' && Number.isFinite(value) ? value : 0
-  );
-  const newestFirst = (a: T, b: T) => {
-    const rankA = rankOf(a);
-    const rankB = rankOf(b);
-    if (rankA !== rankB) return rankA - rankB;
-    if (rankA === 0) {
-      const seqA = a.seq as number;
-      const seqB = b.seq as number;
-      if (seqA !== seqB) return seqA > seqB ? -1 : 1;
+  // Strict 3-tier total order matching compareMessageOrder. Snapshot
+  // each candidate's ordering fields once, rather than rereading them
+  // throughout three sorts on a large retained conversation.
+  type Ranked = { message: T; rank: 0 | 1 | 2; seq: number; time?: number };
+  const timeOf = (entry: Ranked) => {
+    if (entry.time === undefined) {
+      const value = entry.message.createdAt;
+      entry.time = typeof value === 'number' && Number.isFinite(value) ? value : 0;
     }
-    const timeA = finiteTime(a.createdAt);
-    const timeB = finiteTime(b.createdAt);
-    if (timeA !== timeB) return timeA > timeB ? -1 : 1;
-    return 0;
+    return entry.time;
   };
-  const photos = unique
-    .filter(message => message.kind === 'image')
-    .sort(newestFirst)
-    .slice(0, cap);
-  const videos = unique
-    .filter(message => message.kind === 'video')
-    .sort(newestFirst)
-    .slice(0, cap);
-  return [...photos, ...videos].sort(newestFirst);
+  const newestFirst = (a: Ranked, b: Ranked) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    if (a.rank === 0 && a.seq !== b.seq) return a.seq > b.seq ? -1 : 1;
+    const aTime = timeOf(a);
+    const bTime = timeOf(b);
+    return aTime === bTime ? 0 : aTime > bTime ? -1 : 1;
+  };
+  // Warming normally asks for ten of each kind. Keep only those ten in
+  // each sorted bucket, inserting after equal keys to preserve the old
+  // stable tie order. Fall back to a normal sort for unusually large caps.
+  const photos: Ranked[] = [];
+  const videos: Ranked[] = [];
+  const bounded = cap <= 32;
+  const add = (bucket: Ranked[], entry: Ranked) => {
+    if (!bounded) { bucket.push(entry); return; }
+    if (bucket.length === cap && newestFirst(entry, bucket[cap - 1]!) >= 0) return;
+    let start = 0;
+    let end = bucket.length;
+    while (start < end) {
+      const middle = (start + end) >>> 1;
+      if (newestFirst(entry, bucket[middle]!) < 0) end = middle;
+      else start = middle + 1;
+    }
+    bucket.splice(start, 0, entry);
+    if (bucket.length > cap) bucket.pop();
+  };
+  if (cap === 0) return [];
+  for (const message of available.values()) {
+    const seq = message.seq;
+    const hasSeq = typeof seq === 'number' && Number.isFinite(seq);
+    add(message.kind === 'image' ? photos : videos, {
+      message,
+      rank: message.queued ? 2 : hasSeq ? 0 : 1,
+      seq: hasSeq ? seq : 0,
+    });
+  }
+  if (!bounded) {
+    photos.sort(newestFirst);
+    videos.sort(newestFirst);
+  }
+  return [...photos.slice(0, cap), ...videos.slice(0, cap)].sort(newestFirst).map(entry => entry.message);
 }
 
 export function chatMediaCacheSizeLabel(bytes: number): string {

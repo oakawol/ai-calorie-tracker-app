@@ -1,3 +1,4 @@
+import { sortRecentFoodHistory } from './foodHistory';
 import type {
   AppSettingsState,
   BiomarkerLog,
@@ -501,7 +502,10 @@ export function mergeDiaryData(local: DiaryData, remote: DiaryData, options: Mer
     // tombstone. Legacy copies without states still union, and an
     // ancestor proves a reopen even when that side has no tombstone.
     ...mergeCompletedDayData(local, remote, ancestor),
-    foodHistory: mergeCollection(local.foodHistory, remote.foodHistory, ancestor?.foodHistory, byId, mergeFoodHistory),
+    // Unlike the other collections, the Recent meals list relies on
+    // chronological order. A local-only meal appended after older cloud
+    // rows otherwise disappears from the top of the list after sync.
+    foodHistory: sortRecentFoodHistory(mergeCollection(local.foodHistory, remote.foodHistory, ancestor?.foodHistory, byId, mergeFoodHistory)),
     savedFoods: mergeCollection(local.savedFoods, remote.savedFoods, ancestor?.savedFoods, byId),
     waterLogs: mergeCollection(local.waterLogs, remote.waterLogs, ancestor?.waterLogs, byId),
     coachCheckins: mergeCollection(local.coachCheckins, remote.coachCheckins, ancestor?.coachCheckins, item => item.weekStart),

@@ -911,26 +911,22 @@ export type ScannerRefinementResult =
  * exact answer in its short window. Any failure means keep the
  * fast numbers, never an error on screen.
  */
-export async function pollMealPhotoRefinement(id: string): Promise<ScannerRefinementResult> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+export async function pollMealPhotoRefinement(id: string, externalSignal?: AbortSignal): Promise<ScannerRefinementResult> {
   try {
-    const timeout = new Promise<null>(resolve => {
-      timer = setTimeout(() => { controller.abort(); resolve(null); }, 5000);
-    });
-    const data = await Promise.race([oracleScannerRequest('/scanner/photo/refinement', { id }, controller.signal), timeout]);
-    if (!isRecord(data)) return { status: 'none' };
-    if (data.status === 'pending') return { status: 'pending' };
-    if (data.status !== 'done' || !isRecord(data.estimate)) return { status: 'none' };
-    const estimate = cleanPhotoEstimate(
-      validateEstimate(data.estimate, { requireIngredients: true, origin: 'server', kind: 'photo' }),
-      'photo',
-    );
-    return { status: 'done', estimate };
+    return await runUntilInterrupted<ScannerRefinementResult>(async (signal, check) => {
+      const data = await oracleScannerRequest('/scanner/photo/refinement', { id }, signal);
+      check();
+      if (!isRecord(data)) return { status: 'none' };
+      if (data.status === 'pending') return { status: 'pending' };
+      if (data.status !== 'done' || !isRecord(data.estimate)) return { status: 'none' };
+      const estimate = cleanPhotoEstimate(
+        validateEstimate(data.estimate, { requireIngredients: true, origin: 'server', kind: 'photo' }),
+        'photo',
+      );
+      return { status: 'done', estimate };
+    }, 5000, externalSignal);
   } catch {
     return { status: 'none' };
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
   }
 }
 

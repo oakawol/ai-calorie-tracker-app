@@ -381,7 +381,10 @@ async function readHealthConnectSummaryOnce(date: string, day: ReturnType<typeof
     // a failure or a bounded-out sleep stream independently.
     can('SleepSession')
       ? readAllRecords(module, 'SleepSession', sleepStart, sleepEnd, 1000)
-        .then(page => page.truncated ? emptyRecords : page).catch(() => { onFailure(); return emptyRecords; })
+        .then(page => {
+          if (page.truncated) { onFailure(); return emptyRecords; }
+          return page;
+        }).catch(() => { onFailure(); return emptyRecords; })
       : Promise.resolve(emptyRecords),
   ]);
   const asleepStages = new Set([2, 4, 5, 6]);

@@ -81,6 +81,44 @@ export function isQueueEntryTerminal(entry: Pick<QueuedRoomEntry, 'clientId' | '
     || droppedClientIds.has(entry.clientId);
 }
 
+// The screen and headless sender can settle hundreds of entries before
+// the screen becomes active again. Drop those by client ID with one set,
+// not an O(queue length × terminal count) nested scan. Done bubbles remain
+// until confirmed; only cancelled/dropped bubbles disappear immediately.
+export function partitionTerminalRoomQueue(entries: readonly QueuedRoomEntry[]): {
+  terminal: QueuedRoomEntry[];
+  remaining: QueuedRoomEntry[];
+  goneClientIds: Set<string>;
+  hasDropped: boolean;
+  hasDone: boolean;
+} | null {
+  const terminal: QueuedRoomEntry[] = [];
+  let terminalIds: Set<string> | null = null;
+  const goneClientIds = new Set<string>();
+  let hasDropped = false;
+  let hasDone = false;
+  for (const entry of entries) {
+    const cancelled = isQueueEntryCancelled(entry);
+    const dropped = isQueueEntryDropped(entry);
+    if (!cancelled && !dropped && !doneClientIds.has(entry.clientId)) continue;
+    const id = entry.clientId;
+    terminal.push(entry);
+    (terminalIds ??= new Set()).add(id);
+    if (cancelled || dropped) goneClientIds.add(id);
+    if (dropped) hasDropped = true;
+    if (!cancelled && !dropped) hasDone = true;
+  }
+  if (!terminalIds) return null;
+  const removedIds = terminalIds;
+  return {
+    terminal,
+    remaining: entries.filter(entry => !removedIds.has(entry.clientId)),
+    goneClientIds,
+    hasDropped,
+    hasDone,
+  };
+}
+
 export function recordQueueEntryFailure(clientId: string, failures: number, retryAt: number): void {
   queueRetryByClientId.set(clientId, { failures, retryAt });
   while (queueRetryByClientId.size > 500) {
@@ -803,7 +841,7 @@ export function headlessQueueRetryDelayMs(retryAt: number, now: number): number 
 
 export function planQueuedSend(
   entries: readonly QueuedRoomEntry[],
-  retryAtByClientId: ReadonlyMap<string, number>,
+  retryAtByClientId: ReadonlyMap<string, number> | null,
   now: number,
 ): { entry: QueuedRoomEntry | null; retryAt: number } {
   // Both flushers can supply unsorted snapshots. Only each room's
@@ -822,7 +860,11 @@ export function planQueuedSend(
   pruneOrphanQueueClaims(now);
   for (const index of heads.values()) {
     const entry = entries[index]!;
-    const parked = retryAtByClientId.get(entry.clientId) ?? 0;
+    // The screen shares this registry in-process. It needs each room
+    // head's retry mark only, not a freshly allocated map of every row.
+    const parked = (retryAtByClientId
+      ? retryAtByClientId.get(entry.clientId)
+      : queueRetryByClientId.get(entry.clientId)?.retryAt) ?? 0;
     if (parked > now) {
       retryAt = Math.min(retryAt, parked);
       continue;
@@ -841,7 +883,7 @@ export function planQueuedSend(
 
 export function nextQueuedEntry(
   entries: QueuedRoomEntry[],
-  retryAtByClientId: ReadonlyMap<string, number>,
+  retryAtByClientId: ReadonlyMap<string, number> | null,
   now: number,
 ): QueuedRoomEntry | null {
   return planQueuedSend(entries, retryAtByClientId, now).entry;
