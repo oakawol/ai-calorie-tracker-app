@@ -621,12 +621,21 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
     const normalized = normalizeFoodName(debouncedQuery);
     if (!normalized) return null;
     const words = normalized.split(' ').filter(word => word.length > 2);
-    const recentMatches = recentFoods
-      .filter((_, index) => recentNames[index]!.includes(normalized) || words.some(word => recentNames[index]!.includes(word)))
-      .slice(0, 8);
-    const savedMatches = savedFoods
-      .filter((_, index) => savedNames[index]!.includes(normalized) || words.some(word => savedNames[index]!.includes(word)))
-      .slice(0, 6);
+    // These two lists show only the first eight/six matches. Stop at
+    // the display cap rather than filtering an entire long history.
+    const firstMatches = <T,>(items: readonly T[], names: readonly string[], limit: number): T[] => {
+      const matches: T[] = [];
+      for (let index = 0; index < items.length; index += 1) {
+        const name = names[index]!;
+        if (name.includes(normalized) || words.some(word => name.includes(word))) {
+          matches.push(items[index]!);
+          if (matches.length >= limit) break;
+        }
+      }
+      return matches;
+    };
+    const recentMatches = firstMatches(recentFoods, recentNames, 8);
+    const savedMatches = firstMatches(savedFoods, savedNames, 6);
     const indianResults = searchIndianFoods(debouncedQuery, indianFoods, recentFoods, 20);
     return { recentMatches, savedMatches, indianResults };
   }, [debouncedQuery, indianFoods, recentFoods, recentNames, savedFoods, savedNames]);
@@ -977,13 +986,23 @@ export default function LogScreen() {
     () => resolveFiberGoalG(n.profile, selectedGoals),
     [selectedGoals, n.profile],
   );
-  const entriesByMeal = useMemo(() => {
+  const { entriesByMeal, caloriesByMeal } = useMemo(() => {
     const grouped = new Map<MealType, typeof entries>();
-    for (const mealOption of MEALS) grouped.set(mealOption.id, []);
-    for (const entry of entries) grouped.get(entry.meal)?.push(entry);
-    return grouped;
+    const calories = new Map<MealType, number>();
+    for (const mealOption of MEALS) {
+      grouped.set(mealOption.id, []);
+      calories.set(mealOption.id, 0);
+    }
+    for (const entry of entries) {
+      const group = grouped.get(entry.meal);
+      if (!group) continue;
+      group.push(entry);
+      // The section header only shows calories. Accumulate while grouping
+      // instead of rescanning the same records and summing all four macros.
+      calories.set(entry.meal, (calories.get(entry.meal) ?? 0) + entry.macros.calories);
+    }
+    return { entriesByMeal: grouped, caloriesByMeal: calories };
   }, [entries]);
-  const caloriesByMeal = useMemo(() => new Map(MEALS.map(({ id }) => [id, sumMacros(entriesByMeal.get(id) ?? []).calories])), [entriesByMeal]);
   const entriesWaterFloor = useMemo(() => waterIsFloor(entries), [entries]);
 
   const combinedSavedRoutines = useMemo(() => n.savedFoods.flatMap(routine => {

@@ -604,7 +604,8 @@ export function replaceMentionQuery(draft: string, name: string, cursor?: number
 }
 
 export function normalizeWaveform(samples: number[], bars = 32): number[] {
-  const clean = samples.filter(value => Number.isFinite(value)).map(value => Math.min(1, Math.max(0, value)));
+  const clean: number[] = [];
+  for (const value of samples) if (Number.isFinite(value)) clean.push(Math.min(1, Math.max(0, value)));
   if (!clean.length) return Array.from({ length: bars }, () => 0.18);
   const out: number[] = [];
   for (let i = 0; i < bars; i += 1) {
@@ -1102,12 +1103,22 @@ export function filterDeletedChatSearchRows<T extends {
   deletedIds?: ReadonlySet<string>,
   query?: string,
 ): T[] {
+  if (!results.length) return [];
   const knownDeleted = new Set(deletedIds);
   const normalizedQuery = query?.toLowerCase();
   const latest = new Map<string, T>();
+  // A server search page is often much smaller than the in-memory
+  // history. Index only targets the page can use while retaining all
+  // history deletions for quote scrubbing (including off-page targets).
+  // Full local search already includes nearly every current row, so
+  // skip the extra set in that path.
+  const wanted = results.length * 2 < currentMessages.length
+    ? new Set(results.filter(message => message.roomId === roomId && !message.deleted).map(message => message.id))
+    : null;
   for (const message of currentMessages) {
     if (message.roomId !== roomId) continue;
     if (message.deleted) knownDeleted.add(message.id);
+    if (wanted && !wanted.has(message.id)) continue;
     const previous = latest.get(message.id);
     if (!previous || (message.editedAt ?? 0) >= (previous.editedAt ?? 0)) latest.set(message.id, message);
   }

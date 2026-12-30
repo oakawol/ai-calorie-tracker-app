@@ -81,8 +81,16 @@ export function privatePhotoCacheFilesToPrune<T extends Pick<PrivatePhotoCacheFi
 ): T[] {
   const parsed = files
     .map(file => ({ file, meta: parsePrivatePhotoCacheFileName(file.name) }))
-    .filter((entry): entry is { file: T; meta: ParsedPrivatePhotoCacheFile } => Boolean(entry.meta))
-    .sort((a, b) => b.meta.storedAt - a.meta.storedAt);
+    .filter((entry): entry is { file: T; meta: ParsedPrivatePhotoCacheFile } => Boolean(entry.meta));
+  return privatePhotoCacheParsedFilesToPrune(parsed, limit);
+}
+
+// Reuse the metadata collected during native directory maintenance.
+export function privatePhotoCacheParsedFilesToPrune<T>(
+  files: { file: T; meta: ParsedPrivatePhotoCacheFile }[],
+  limit = PRIVATE_PHOTO_CACHE_LIMIT,
+): T[] {
+  const parsed = [...files].sort((a, b) => b.meta.storedAt - a.meta.storedAt);
   const keepIdentities = new Set<string>();
   const prune: T[] = [];
   for (const entry of parsed) {

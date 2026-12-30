@@ -5,6 +5,7 @@ import {
   chatMediaCacheAccountFolder,
   chatMediaCacheBaseMessageId,
   chatMediaCacheRoleMatcher,
+  chatMediaCacheLookup,
   chatMediaCacheFileName,
   chatMediaCacheParsedFilesToPrune,
   chatMediaCacheIdentities,
@@ -213,7 +214,7 @@ function storedFile(
 ): { file: File; size: number } | null | undefined {
   if (Platform.OS === 'web') return null;
   const key = JSON.stringify([accountId, roomId, kind, thumb]);
-  const identities = chatMediaCacheIdentities(messageId);
+  const { identities, matches } = chatMediaCacheLookup(messageId);
   let index = burstIndexes.get(key);
   if (!index) {
     const files = tryListRawFiles(mediaDirectory(accountId, roomId, kind, thumb));
@@ -237,7 +238,6 @@ function storedFile(
       }
     }
   }
-  const matches = chatMediaCacheRoleMatcher(messageId);
   let best: LookupEntry | null = null;
   let bestSize = 0;
   let failedStat = false;
@@ -561,7 +561,7 @@ export function cachedChatMediaLastAccessSync(
   // A data URI is not a path: slash-heavy base64 can have a delimiter per byte.
   if (remembered?.startsWith('data:')) return inMemoryAccess || null;
   const rememberedName = remembered?.slice(remembered.lastIndexOf('/') + 1) || '';
-  const rememberedAccess = parseChatMediaCacheFileName(rememberedName)?.lastAccessAt;
+  const rememberedAccess = lookupFileName(rememberedName)?.lastAccessAt;
   if (rememberedAccess) return Math.max(inMemoryAccess, rememberedAccess);
   const hit = storedFile(accountId, roomId, kind, messageId, thumb);
   if (!hit) return inMemoryAccess || null;

@@ -24,6 +24,8 @@ import { shouldCompanionSpeak, type CompanionSpeechReason } from '../../shared/c
 import { companionEventDecision, companionSeenKey, type CompanionCounts, type CompanionSyncStatus } from '../../shared/companionEvents';
 
 const VISIBLE_X = 8;
+const COMPANION_HISTORY_READ_MS = 1200;
+const COMPANION_EXIT_GRACE_MS = 250;
 
 // Bottom companion. It appears only for a meaningful event. After speaking
 // it fades and slides fully off screen. Nothing peeks from the side and
@@ -56,6 +58,7 @@ export function GlobalCompanion() {
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seenRef = useRef<Record<string, string[]>>({});
   const seenLoadedRef = useRef<Promise<boolean> | null>(null);
+  const cancelSeenReadRef = useRef<(() => void) | null>(null);
   const countsRef = useRef<CompanionCounts | null>(null);
   const previousOwnerRef = useRef<string | null>(null);
   const previousSyncRef = useRef<CompanionSyncStatus | null>(null);
@@ -98,6 +101,8 @@ export function GlobalCompanion() {
     previousSyncRef.current = null;
     lastSpokeAtRef.current = null;
     lastEventKeyRef.current = null;
+    cancelSeenReadRef.current?.();
+    cancelSeenReadRef.current = null;
     seenRef.current = {};
     seenLoadedRef.current = null;
     lastPoseRef.current = undefined;
@@ -108,6 +113,9 @@ export function GlobalCompanion() {
   }, [fade, owner, slide]);
 
   const beginLeave = useCallback(() => {
+    if (hideTimer.current !== null) clearTimeout(hideTimer.current);
+    hideTimer.current = null;
+    const token = speechTokenRef.current;
     setVisibility(current => nextCompanionVisibility(current, 'speechFinished'));
     moveRef.current?.stop();
     const hiddenX = companionHiddenOffset(speechWidthRef.current);
@@ -132,11 +140,19 @@ export function GlobalCompanion() {
       }),
     ]);
     moveRef.current = exit;
-    exit.start(({ finished }) => {
-      if (finished) {
-        setVisibility(current => nextCompanionVisibility(current, 'exitFinished'));
-      }
-    });
+    const finishExit = () => {
+      if (speechTokenRef.current !== token || moveRef.current !== exit) return;
+      if (hideTimer.current !== null) clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+      moveRef.current = null;
+      exit.stop();
+      slide.setValue(hiddenX);
+      fade.setValue(0);
+      setVisibility(current => nextCompanionVisibility(current, 'exitFinished'));
+    };
+    // Native completion can be lost when a transition is interrupted.
+    hideTimer.current = setTimeout(finishExit, COMPANION_EXIT_MS + COMPANION_EXIT_GRACE_MS);
+    exit.start(({ finished }) => { if (finished) finishExit(); });
   }, [fade, slide]);
 
   const speak = useCallback((
@@ -190,16 +206,31 @@ export function GlobalCompanion() {
     const speakOwner = owner;
     const seenKey = companionSeenKey(speakOwner);
     if (!seenLoadedRef.current) {
-      const read: Promise<boolean> = AsyncStorage.getItem(seenKey).then(saved => {
-        if (ownerRef.current !== speakOwner || seenLoadedRef.current !== read) return false;
-        seenRef.current = parseCompanionHistory(saved);
-        return true;
-      }).catch(() => {
-        // Keep any prior disk history intact on transient read failures. Next
-        // eligible event retries; this one can still display an unsaved line.
-        if (seenLoadedRef.current === read) seenLoadedRef.current = null;
-        return false;
+      let settle: (readable: boolean) => void = () => {};
+      const read: Promise<boolean> = new Promise<boolean>(resolve => {
+        let settled = false;
+        const timer = setTimeout(() => settle(false), COMPANION_HISTORY_READ_MS);
+        settle = readable => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (cancelSeenReadRef.current === cancel) cancelSeenReadRef.current = null;
+          if (!readable && seenLoadedRef.current === read) seenLoadedRef.current = null;
+          resolve(readable);
+        };
+        const cancel = () => settle(false);
+        cancelSeenReadRef.current = cancel;
+        void Promise.resolve().then(() => AsyncStorage.getItem(seenKey)).then(saved => {
+          if (settled || ownerRef.current !== speakOwner || seenLoadedRef.current !== read) {
+            settle(false);
+            return;
+          }
+          seenRef.current = parseCompanionHistory(saved);
+          settle(true);
+        }).catch(() => settle(false));
       });
+      // Timeout/failure still shows an unsaved line; future events retry.
+      // A late native response cannot overwrite a newer owner's history.
       seenLoadedRef.current = read;
     }
     void seenLoadedRef.current.then(readable => {
@@ -222,6 +253,7 @@ export function GlobalCompanion() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      cancelSeenReadRef.current?.();
       speechTokenRef.current += 1;
       if (hideTimer.current) clearTimeout(hideTimer.current);
       moveRef.current?.stop();

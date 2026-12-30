@@ -154,7 +154,7 @@ async function readConfig(): Promise<BackgroundStepsConfig> {
     void enqueueConfig(async () => {
       if (epoch !== configEpoch) return;
       const current = await readConfigRaw();
-      if (current.legacy) {
+      if (current.legacy && epoch === configEpoch) {
         await AsyncStorage.setItem(CONFIG_KEY, JSON.stringify(current.config)).catch(() => undefined);
       }
     }).catch(() => undefined);
@@ -547,10 +547,22 @@ async function pauseBackgroundStepsMechanism(
 let backgroundSyncGeneration = 0;
 let pendingGoalWrites = 0;
 
-export async function syncBackgroundSteps(goal: number, accountId?: string): Promise<void> {
+let syncFlight: { epoch: number; goal: number; accountId?: string; promise: Promise<void> } | null = null;
+
+export function syncBackgroundSteps(goal: number, accountId?: string): Promise<void> {
   setBackgroundStepsAccount(accountId);
   goal = validGoal(goal);
   const epoch = configEpoch;
+  if (syncFlight?.epoch === epoch && syncFlight.goal === goal && syncFlight.accountId === accountId) return syncFlight.promise;
+  const promise = syncBackgroundStepsOnce(goal, accountId, epoch);
+  const entry = { epoch, goal, accountId, promise };
+  syncFlight = entry;
+  const clear = () => { if (syncFlight === entry) syncFlight = null; };
+  void promise.then(clear, clear);
+  return promise;
+}
+
+async function syncBackgroundStepsOnce(goal: number, accountId: string | undefined, epoch: number): Promise<void> {
   const generation = ++backgroundSyncGeneration;
   const current = () => configStillCurrent(epoch) && backgroundSyncGeneration === generation;
   const priorGoalWritePending = pendingGoalWrites > 0;

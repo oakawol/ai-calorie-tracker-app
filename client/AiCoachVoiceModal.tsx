@@ -1000,6 +1000,9 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     photoPickerIntentRef.current = null;
     clearPendingPhoto();
     manualCloseRef.current = false;
+    // Closing belongs to the visible opening, not to native startup. The
+    // previous call may have closed while the new settings read is pending.
+    closeFinishedRef.current = false;
     interruptedRef.current = !focusedRef.current || AppState.currentState === 'background';
     if (interruptedRef.current) {
       setState('error');

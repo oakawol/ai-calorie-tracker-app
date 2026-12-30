@@ -181,6 +181,8 @@ export default function ChatNotificationBridge() {
     // so a queued message sat unsent while the person used Home.
     if (owner) void flushRoomOfflineQueue(owner).catch(() => undefined);
     const capturedOwner = owner;
+    let alive = true;
+    const current = () => alive && ownerRef.current === capturedOwner;
     const lookupRooms = async () => {
       const revision = getSocialUnreadRevision();
       const result = await listRooms();
@@ -190,7 +192,7 @@ export default function ChatNotificationBridge() {
       // added exactly once. The revision guard drops this snapshot
       // if a local room update landed while it was loading, so
       // reading a secret room can never be undone by a stale lookup.
-      if (ownerRef.current === capturedOwner && (!result.me || result.me === capturedOwner)) {
+      if (current() && (!result.me || result.me === capturedOwner)) {
         setSocialUnread(socialUnreadTotal(result.rooms), revision, secretUnreadCount(result.rooms));
       }
       return result;
@@ -205,10 +207,10 @@ export default function ChatNotificationBridge() {
     // Inside Social the screen already applies every room update
     // locally, so the bridge sync only runs outside Social.
     const badgeSync = createCoalescedSync(async () => {
-      if (pathnameRef.current === '/chat') return;
+      if (!current() || pathnameRef.current === '/chat') return;
       const revision = getSocialUnreadRevision();
       const summary = await getUnreadSummary();
-      if (ownerRef.current !== capturedOwner) return;
+      if (!current()) return;
       setSocialUnread(summary.total, revision, summary.secretCount);
     });
     const scheduleBadgeSync = () => {
@@ -220,7 +222,7 @@ export default function ChatNotificationBridge() {
     const suppressedMusicInvites = new Set<string>();
     const seenSocketMessages = new Set<string>();
     const socket = connectRoomSocket(event => {
-      if (ownerRef.current !== capturedOwner) return;
+      if (!current()) return;
       const suppress = event as { type?: string; inviteId?: string };
       if (suppress.type === 'suppress_music_invite' && suppress.inviteId) {
         suppressedMusicInvites.add(suppress.inviteId);
@@ -233,7 +235,7 @@ export default function ChatNotificationBridge() {
         const invite = event.music.invite;
         if (invite && !suppressedMusicInvites.has(invite.id)) {
           void roomLookup.lookup().then(({ rooms, me }) => {
-            if (ownerRef.current !== capturedOwner || (me && me !== capturedOwner)) return undefined;
+            if (!current() || (me && me !== capturedOwner)) return undefined;
             const room = rooms.find(item => item.id === event.roomId);
             if (!room) return undefined;
             return notifyMusicInvite(event.roomId, invite, capturedOwner, { muted: room.muted, secret: room.secret });
@@ -291,7 +293,7 @@ export default function ChatNotificationBridge() {
           const gameNotice = event.gameNotice;
           void roomLookup.lookup()
             .then(({ rooms, me }) => {
-              if (ownerRef.current !== capturedOwner || (me && me !== capturedOwner)) return undefined;
+              if (!current() || (me && me !== capturedOwner)) return undefined;
               const room = rooms.find(item => item.id === event.roomId);
               if (!room) return undefined;
               return notifyGameMove(
@@ -332,7 +334,7 @@ export default function ChatNotificationBridge() {
       if (pathnameRef.current !== '/chat') badgeSync.requestTrailing();
       void roomLookup.lookup()
         .then(({ rooms, me }) => {
-          if (ownerRef.current !== capturedOwner || (me && me !== capturedOwner)) return undefined;
+          if (!current() || (me && me !== capturedOwner)) return undefined;
           const room = rooms.find(item => item.id === event.roomId);
           if (!room) return undefined;
           return notifyChatMessage(roomDisplayTitle(room, me), event.message, me, { muted: room?.muted, mentionNotifications: room?.mentionNotifications, secret: room.secret });
@@ -341,7 +343,7 @@ export default function ChatNotificationBridge() {
         // is safer than banner-ing a muted room.
         .catch(() => undefined);
     }, live => {
-      if (!live || ownerRef.current !== capturedOwner) return;
+      if (!live || !current()) return;
       scheduleBadgeSync();
       void deliveryFlight(activation.epoch()).catch(() => undefined);
       if (capturedOwner) void flushRoomOfflineQueue(capturedOwner).catch(() => undefined);
@@ -356,7 +358,7 @@ export default function ChatNotificationBridge() {
     socketRef.current = socket;
     let lastPresenceKey = '';
     const sendPresenceState = () => {
-      if (ownerRef.current !== capturedOwner) return;
+      if (!current()) return;
       const foreground = appForeground();
       const roomId = foreground && pathnameRef.current === '/chat' ? getActiveChatRoom() : null;
       const key = `${foreground ? 1 : 0}:${roomId ?? ''}`;
@@ -370,6 +372,7 @@ export default function ChatNotificationBridge() {
     // cover every case. Steady state sends nothing.
     const unsubscribeRoom = subscribeActiveChatRoom(() => sendPresenceState());
     const subscription = AppState.addEventListener('change', state => {
+      if (!current()) return;
       sendPresenceState();
       if (activation.observe(state)) {
         scheduleBadgeSync();
@@ -380,6 +383,7 @@ export default function ChatNotificationBridge() {
       }
     });
     return () => {
+      alive = false;
       badgeSync.dispose();
       roomLookup.dispose();
       subscription.remove();
@@ -407,10 +411,18 @@ export default function ChatNotificationBridge() {
   useEffect(() => {
     if (!n.ready) return undefined;
     setBackgroundStepsAccount(owner);
+    return deferNonUrgent(() => {
+      void syncBackgroundSteps(stepsGoal, owner);
+    });
+  }, [n.ready, owner, stepsGoal]);
+
+  // Seasonal icon work is device-wide, independent of the steps goal or
+  // account. Goal edits must not re-run it or recreate its listener.
+  useEffect(() => {
+    if (!n.ready) return undefined;
     let subscription: ReturnType<typeof AppState.addEventListener> | null = null;
     const cancelDefer = deferNonUrgent(() => {
       const activation = createActivationTracker(AppState.currentState);
-      void syncBackgroundSteps(stepsGoal, owner);
       void syncFestivalAppIcon().catch(() => undefined);
       void registerFestivalIconBackgroundTask();
       subscription = AppState.addEventListener('change', state => {
@@ -418,7 +430,7 @@ export default function ChatNotificationBridge() {
       });
     });
     return () => { cancelDefer(); subscription?.remove(); };
-  }, [n.ready, owner, stepsGoal]);
+  }, [n.ready]);
 
   useEffect(() => {
     if (!n.ready) return undefined;

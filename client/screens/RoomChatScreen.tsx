@@ -2196,17 +2196,41 @@ function ReplyComposerCard({ roomId, message, editing, onCancel, compactHeight }
   const dm = dmChatTheme(scheme);
   const dark = scheme !== 'light';
   const summary = replyCardSummary(message, editing);
-  const [thumb, setThumb] = useState<string | null>(() => message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
+  // Compact reply chrome has no thumbnail surface. Do not start cache or
+  // disk/network work for it, nor for ordinary text/deleted rows. State is
+  // keyed so replacing the reply target cannot paint the previous photo for
+  // even one frame before the effect runs.
+  const thumbnailKey = summary.showThumbnail && compactHeight === undefined && roomId === message.roomId
+    ? JSON.stringify([roomId, message.id, message.kind, message.localUri, message.queued, message.mediaStatus]) : null;
+  const messageRef = useRef(message);
+  messageRef.current = message;
+  const [thumbState, setThumbState] = useState<{ key: string | null; uri: string | null }>(() => ({
+    key: thumbnailKey,
+    uri: thumbnailKey ? message.localUri ?? roomMediaThumbCachedUriSync(roomId, message) : null,
+  }));
+  const thumb = thumbnailKey && thumbState.key === thumbnailKey ? thumbState.uri : null;
   useEffect(() => {
     let alive = true;
-    if (!summary.showThumbnail) { setThumb(null); return; }
-    if (message.localUri) { setThumb(message.localUri); return; }
-    const saved = roomMediaThumbCachedUriSync(roomId, message);
+    const setThumb = (uri: string | null) => setThumbState(current =>
+      current.key === thumbnailKey && current.uri === uri ? current : { key: thumbnailKey, uri });
+    if (!thumbnailKey) { setThumb(null); return; }
+    const current = messageRef.current;
+    if (current.localUri) { setThumb(current.localUri); return; }
+    const saved = roomMediaThumbCachedUriSync(roomId, current);
     if (saved) { setThumb(saved); return; }
-    const load = message.kind === 'video' ? roomVideoThumbDataUri : roomImageThumbDataUri;
-    load(roomId, message.id, message).then(value => { if (alive) setThumb(value); }).catch(() => { if (alive) setThumb(null); });
+    setThumb(null);
+    // An upload with no local file or a server video not yet ready cannot
+    // provide a useful thumbnail. A readiness transition changes the key.
+    if (current.queued || current.mediaStatus === 'processing' || current.mediaStatus === 'failed') return;
+    const load = current.kind === 'video' ? roomVideoThumbDataUri : roomImageThumbDataUri;
+    load(roomId, current.id, current).then(value => { if (alive) setThumb(value); }).catch(() => { if (alive) setThumb(null); });
     return () => { alive = false; };
-  }, [message.id, message.kind, message.localUri, roomId, summary.showThumbnail]);
+  }, [thumbnailKey, roomId]);
+  const waveform = message.waveform;
+  const showVoiceBars = compactHeight === undefined && message.kind === 'voice' && !message.deleted;
+  const voiceBars = useMemo(() => showVoiceBars
+    ? normalizeWaveform(waveform?.length ? waveform : [0.3, 0.6, 0.9, 0.5, 0.75, 1, 0.55, 0.8, 0.4, 0.65, 0.3], 11)
+    : [], [showVoiceBars, waveform]);
   if (compactHeight !== undefined) return (
     <ReplyPreviewBar style={{ ...styles.replyCard, height: compactHeight, marginBottom: 4, paddingVertical: 4,
       backgroundColor: dm.surfaceStrong, borderColor: dark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.08)' }}>
@@ -2221,9 +2245,6 @@ function ReplyComposerCard({ roomId, message, editing, onCancel, compactHeight }
       </FeedbackPressable>
     </ReplyPreviewBar>
   );
-  const voiceBars = message.kind === 'voice'
-    ? normalizeWaveform(message.waveform?.length ? message.waveform : [0.3, 0.6, 0.9, 0.5, 0.75, 1, 0.55, 0.8, 0.4, 0.65, 0.3], 11)
-    : [];
   return (
     <ReplyPreviewBar style={{
       ...styles.replyCard,
@@ -9665,12 +9686,13 @@ export default function RoomChatScreen() {
       if (!secretRevealed && roomFilter === 'groups' && Math.max(room.memberCount, room.members.length) <= 2) return false;
       if (!query) return true;
       const title = roomDisplayTitle(room, me).toLowerCase();
-      const preview = previewText(room.lastMessage, me, room.memberCount, room.members).toLowerCase();
-      const sender = (room.lastMessage?.senderName ?? '').toLowerCase();
-      const fileName = (room.lastMessage?.fileName ?? '').toLowerCase();
-      const memberNames = room.members.map(member => memberDisplayName(member).toLowerCase()).join(' ');
-      return title.includes(query) || room.name.toLowerCase().includes(query) || preview.includes(query)
-        || sender.includes(query) || fileName.includes(query) || memberNames.includes(query);
+      if (title.includes(query) || room.name.toLowerCase().includes(query)) return true;
+      // Avoid building previews or traversing every member when the room
+      // name already matched. Preserve the joined-name substring semantics.
+      if (previewText(room.lastMessage, me, room.memberCount, room.members).toLowerCase().includes(query)) return true;
+      if ((room.lastMessage?.senderName ?? '').toLowerCase().includes(query)
+        || (room.lastMessage?.fileName ?? '').toLowerCase().includes(query)) return true;
+      return room.members.map(member => memberDisplayName(member).toLowerCase()).join(' ').includes(query);
     });
     return [...filtered].sort((a, b) => {
       const pinnedOrder = Number(!!b.pinned) - Number(!!a.pinned);

@@ -16,6 +16,9 @@ export default function WidgetSync() {
   const readyRef = useRef(n.ready);
   ownerRef.current = currentOwner;
   readyRef.current = n.ready;
+  const onboardingRef = useRef(n.profile.onboardingCompleted);
+  onboardingRef.current = n.profile.onboardingCompleted;
+  const entriesRef = useRef<{ logs: typeof n.logs; date: string; owner: typeof currentOwner; entries: typeof n.logs } | null>(null);
 
   // catalogueReady is a real dependency: microSummary reads the lazily
   // loaded catalogue for fiber, so the widget must resync once it lands.
@@ -24,6 +27,7 @@ export default function WidgetSync() {
     // Default goals must never reach the widget.
     // Before onboarding ends and after sign out the snapshot clears.
     if (!n.profile.onboardingCompleted) {
+      entriesRef.current = null;
       clearWidgetSnapshot();
       return;
     }
@@ -31,7 +35,11 @@ export default function WidgetSync() {
     // resume retry the same immutable payload; native write dedupe still
     // decides if it needs recovery after a failed write or clear.
     const date = n.todayDate;
-    const entries = n.logs.filter(log => log.date === date);
+    const prior = entriesRef.current;
+    const entries = prior?.logs === n.logs && prior.date === date && prior.owner === currentOwner
+      ? prior.entries
+      : n.logs.filter(log => log.date === date);
+    entriesRef.current = { logs: n.logs, date, owner: currentOwner, entries };
     const summary = microSummary(entries);
     const snapshot = buildWidgetSnapshot({
       // The summary supplies fiber; reuse the immutable foods instead of cloning every field.
@@ -45,11 +53,12 @@ export default function WidgetSync() {
       fiberKnown: entries.length === 0 || (summary.rows.find(row => row.key === 'fiber_g')?.coveragePct ?? 0) >= 100,
       dayCutoffHour: n.appSettings.dayCutoffHour,
     });
+    let alive = true;
     const sync = () => {
       // The store rolls its local diary date on foreground. Avoid writing
       // an old day before that React update commits, or after a new owner
       // rendered but before this effect's old listener was removed.
-      if (!readyRef.current || ownerRef.current !== currentOwner || diaryDateFor(new Date(), n.appSettings.dayCutoffHour) !== date) return;
+      if (!alive || !readyRef.current || !onboardingRef.current || ownerRef.current !== currentOwner || diaryDateFor(new Date(), n.appSettings.dayCutoffHour) !== date) return;
       syncWidgetSnapshot(snapshot);
     };
     // Diary changes and foreground returns cover every real update.
@@ -59,6 +68,7 @@ export default function WidgetSync() {
       if (state === 'active') sync();
     });
     return () => {
+      alive = false;
       listener.remove();
     };
   }, [catalogueReady, currentOwner, mode, n.appSettings.dayCutoffHour, n.baseGoals, n.goals, n.logs, n.profile, n.ready, n.todayDate]);

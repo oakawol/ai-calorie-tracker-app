@@ -574,6 +574,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const actionBusyRef = useRef<Set<string>>(new Set());
   const lastAssistantMessageIdRef = useRef<string | null>(null);
   const voiceBaseConversationRef = useRef<string | null>(null);
+  const voiceOpeningRef = useRef<{ owner: string | undefined; ownerEpoch: number; intent: number; base: string | null; lastResult: CoachVoiceResult | null } | null>(null);
   const voiceHandledActionAtRef = useRef(0);
   const drawerAnim = useStableAnimatedValue(0);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -763,6 +764,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setVoiceContext('');
     setVoiceActionMessageId(null);
     voiceBaseConversationRef.current = null;
+    voiceOpeningRef.current = null;
     voiceHandledActionAtRef.current = 0;
     lastAssistantMessageIdRef.current = null;
     setHasMoreHistory(false);
@@ -1091,7 +1093,12 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   buildContextRef.current = buildCurrentContext;
   const handleVoicePress = useCallback(() => {
     if (recordingRef.current || dictationBusyRef.current || dictationCleanupRef.current) { setVoiceNote('Stop dictation first, then start voice chat 🎤'); return; }
+    if (voiceOpeningRef.current) return;
     voiceBaseConversationRef.current = activeIdRef.current;
+    voiceOpeningRef.current = {
+      owner: ownerRef.current, ownerEpoch: memoryOwnerEpochRef.current,
+      intent: conversationIntentRef.current, base: activeIdRef.current, lastResult: null,
+    };
     voiceHandledActionAtRef.current = 0;
     setVoiceContext(buildContextRef.current());
     setVoiceOpen(true);
@@ -1199,26 +1206,35 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     const savedFoods = getStore().savedFoods;
     const clean = normalizedMatch(query.replace(/\b(saved meal|saved food|mera meal|my meal)\b/gi, ' '));
     if (!clean) return savedFoods.length === 1 ? [...savedFoods] : [];
-    const exact = savedFoods.filter(item => normalizedMatch(item.name) === clean);
-    if (exact.length) return exact;
-    const contains = savedFoods.filter(item => {
+    const exact: SavedFood[] = [];
+    const contains: SavedFood[] = [];
+    const normalized: { item: SavedFood; name: string }[] = [];
+    // Normalize each candidate once. Exact matches still outrank all
+    // substring matches; only build token matches if neither tier exists.
+    for (const item of savedFoods) {
       const name = normalizedMatch(item.name);
-      return name.includes(clean) || clean.includes(name);
-    });
+      if (name === clean) exact.push(item);
+      else if (name.includes(clean) || clean.includes(name)) contains.push(item);
+      else if (!exact.length && !contains.length) normalized.push({ item, name });
+    }
+    if (exact.length) return exact;
     if (contains.length) return contains;
     const tokens = new Set(clean.split(' ').filter(token => token.length > 2));
-    return savedFoods.filter(item => normalizedMatch(item.name).split(' ').some(token => tokens.has(token)));
+    if (!tokens.size) return [];
+    return normalized.filter(({ name }) => name.split(' ').some(token => tokens.has(token))).map(({ item }) => item);
   }
   function matchingFoodLogs(query: string, meal?: MealType): FoodLog[] {
     const clean = normalizedMatch(query);
     const fresh = diaryRef.current;
-    const todayLogs = fresh.logs.filter(log => log.date === fresh.todayDate && (!meal || log.meal === meal));
-    const exact = todayLogs.filter(log => normalizedMatch(log.name) === clean);
-    if (exact.length) return exact;
-    return todayLogs.filter(log => {
+    const exact: FoodLog[] = [];
+    const contains: FoodLog[] = [];
+    for (const log of fresh.logs) {
+      if (log.date !== fresh.todayDate || (meal && log.meal !== meal)) continue;
       const name = normalizedMatch(log.name);
-      return name.includes(clean) || clean.includes(name);
-    });
+      if (name === clean) exact.push(log);
+      else if (!exact.length && (name.includes(clean) || clean.includes(name))) contains.push(log);
+    }
+    return exact.length ? exact : contains;
   }
   async function saveMemoryDraft() {
     const text = memoryDraft.trim();
@@ -2099,8 +2115,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     return true;
   }
 
-  function filterVoiceMessages(messages: ChatMessage[]): ChatMessage[] {
-    const handledAt = voiceHandledActionAtRef.current;
+  function filterVoiceMessages(messages: ChatMessage[], handledAt = voiceHandledActionAtRef.current): ChatMessage[] {
     if (!handledAt) return messages;
     return messages.filter(message => {
       if (message.role !== 'assistant') return true;
@@ -2111,17 +2126,25 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
   function applyVoiceResult(result: CoachVoiceResult) {
     if (result.accountId && result.accountId !== ownerRef.current) return;
+    const opening = voiceOpeningRef.current;
     const ownerAtStart = ownerRef.current;
-    const targetId = result.conversationId ?? activeIdRef.current;
-    const stillHere = !targetId
+    if (!opening || opening.owner !== ownerAtStart || opening.ownerEpoch !== memoryOwnerEpochRef.current) return;
+    // The ended event and graceful-close callback share the same immutable
+    // result object. Merge and refresh it once, not twice.
+    if (opening.lastResult === result) return;
+    opening.lastResult = result;
+    const sameIntent = conversationIntentRef.current === opening.intent;
+    const targetId = result.conversationId ?? (sameIntent ? activeIdRef.current : opening.base);
+    const stillHere = sameIntent && (!targetId
       || activeIdRef.current === targetId
       || activeIdRef.current === null
-      || activeIdRef.current === voiceBaseConversationRef.current;
+      || activeIdRef.current === opening.base);
+    const handledAt = voiceHandledActionAtRef.current;
     if (result.conversationId && stillHere) {
       activeIdRef.current = result.conversationId;
       setActiveId(result.conversationId);
     }
-    const incoming = filterVoiceMessages(result.messages);
+    const incoming = filterVoiceMessages(result.messages, handledAt);
     if (incoming.length) {
       const key = targetId ?? 'local-new';
       localMessagesRef.current.set(key, mergeChatMessages(localMessagesRef.current.get(key) ?? [], incoming));
@@ -2142,8 +2165,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     if (targetId && !targetId.startsWith('local-')) {
       void oracleChatConversationMessages(targetId, { limit: 20 })
         .then(data => {
-          if (ownerRef.current !== ownerAtStart) return;
-          const fetched = filterVoiceMessages(data.messages);
+          if (ownerRef.current !== ownerAtStart || memoryOwnerEpochRef.current !== opening.ownerEpoch) return;
+          const fetched = filterVoiceMessages(data.messages, handledAt);
           if (!fetched.length) return;
           localMessagesRef.current.set(targetId, mergeChatMessages(localMessagesRef.current.get(targetId) ?? [], fetched));
           if (activeIdRef.current === targetId) {
@@ -2157,6 +2180,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     if (stillHere) scrollToEnd();
   }
 
+  const voiceOpeningForRender = voiceOpeningRef.current;
   const firstName = firstNameFrom(n.profile.displayName);
   const activeConversation = conversations.find(item => item.id === activeId) ?? null;
   const visibleConversations = useMemo(() => {
@@ -2662,10 +2686,16 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         accountId={n.user?.id}
         context={voiceContext}
         conversationId={activeId}
-        onConversation={applyVoiceResult}
+        onConversation={result => { if (voiceOpeningForRender && voiceOpeningRef.current === voiceOpeningForRender) applyVoiceResult(result); }}
         onUserTranscript={handleVoiceTranscript}
         actionOverlay={voiceActionMessageId ? renderActionCard(voiceActionMessageId, actionCards[voiceActionMessageId]) : null}
-        onClose={result => { applyVoiceResult(result); setVoiceOpen(false); setVoiceActionMessageId(null); }}
+        onClose={result => {
+          if (!voiceOpeningForRender || voiceOpeningRef.current !== voiceOpeningForRender) return;
+          applyVoiceResult(result);
+          voiceOpeningRef.current = null;
+          setVoiceOpen(false);
+          setVoiceActionMessageId(null);
+        }}
       />
 
 

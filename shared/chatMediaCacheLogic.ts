@@ -169,11 +169,34 @@ export function chatMediaCacheRoleMatcher(messageId: string): (parsed: ParsedCha
   const current = chatMediaCacheIdentity(messageId);
   const oldOriginal = legacyChatMediaCacheIdentity(base);
   const oldPreview = role === 'preview' ? legacyChatMediaCacheIdentity(messageId) : null;
+  return matchCacheRole(role, current, oldOriginal, oldPreview);
+}
+
+function matchCacheRole(
+  role: ChatMediaCacheRole, current: string, oldOriginal: string, oldPreview: string | null,
+): (parsed: ParsedChatMediaCacheFile) => boolean {
   return parsed => (
     ((parsed.identity === current || parsed.identity === oldOriginal)
       && (parsed.role === role || (parsed.role === null && role === 'original')))
     || (oldPreview !== null && parsed.role === null && parsed.identity === oldPreview)
   );
+}
+
+// A directory lookup needs both the identity buckets and the role matcher.
+// Share the expensive wider hash rather than calculating it twice.
+export function chatMediaCacheLookup(messageId: string): {
+  identities: string[];
+  matches: (parsed: ParsedChatMediaCacheFile) => boolean;
+} {
+  const role = chatMediaCacheRole(messageId);
+  const base = chatMediaCacheBaseMessageId(messageId);
+  const current = chatMediaCacheIdentity(messageId);
+  const oldOriginal = legacyChatMediaCacheIdentity(base);
+  const oldPreview = legacyChatMediaCacheIdentity(`${base}${CHAT_MEDIA_PREVIEW_SUFFIX}`);
+  return {
+    identities: [...new Set([current, oldOriginal, oldPreview])],
+    matches: matchCacheRole(role, current, oldOriginal, role === 'preview' ? oldPreview : null),
+  };
 }
 
 export function chatMediaCacheFileIsRole(parsed: ParsedChatMediaCacheFile, messageId: string): boolean {

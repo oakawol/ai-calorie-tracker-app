@@ -474,39 +474,46 @@ export function homeNutrientValues(
   goals: Goals,
   microRows: readonly { label: string; value: number; unit: string; rda: number; known: boolean; coveragePct?: number }[] = [],
 ): HomeNutrientValue[] {
-  const totals = entries.reduce((sum, entry) => ({
-    protein: sum.protein + entry.macros.protein,
-    carbs: sum.carbs + entry.macros.carbs,
-    fat: sum.fat + entry.macros.fat,
-    fiber: sum.fiber + (entry.fiber ?? entry.micronutrients?.fiber_g ?? 0),
-    sugar: sum.sugar + (entry.sugar ?? entry.micronutrients?.sugar_g ?? 0),
-    sodium: sum.sodium + (entry.sodiumMg ?? entry.micronutrients?.sodium_mg ?? 0),
-  }), { protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0 });
-  const knownCount = (pick: (entry: FoodLog) => number | undefined) =>
-    entries.filter(entry => pick(entry) !== undefined).length;
-  const fiberKnown = knownCount(entry => entry.fiber ?? entry.micronutrients?.fiber_g);
-  const sugarKnown = knownCount(entry => entry.sugar ?? entry.micronutrients?.sugar_g);
-  const sodiumKnown = knownCount(entry => entry.sodiumMg ?? entry.micronutrients?.sodium_mg);
-  // A nutrient known for only some foods is a floor, marked with ≥.
-  const partial = (known: number) => entries.length > 0 && known > 0 && known < entries.length;
-  const direct: Record<string, { value: number | null; target: number; partial?: boolean }> = {
-    Protein: { value: totals.protein, target: goals.protein },
-    Fiber: { value: fiberKnown ? totals.fiber : null, target: goals.fiber ?? 30, partial: partial(fiberKnown) },
-    Carbs: { value: totals.carbs, target: goals.carbs },
-    Fat: { value: totals.fat, target: goals.fat },
-    Sugar: { value: sugarKnown ? totals.sugar : null, target: 50, partial: partial(sugarKnown) },
-    Sodium: { value: sodiumKnown ? totals.sodium : null, target: 2300, partial: partial(sodiumKnown) },
+  const labels = [...new Set(Array.isArray(selected) ? selected : [])].slice(0, 2);
+  // The default dashboard has no extra selections; optional nutrients
+  // must not scan the diary at all. When an existing micronutrient row
+  // supplies the value, use it directly rather than recomputing totals.
+  const directTarget = (label: string): number | undefined => {
+    if (label === 'Protein') return goals.protein;
+    if (label === 'Carbs') return goals.carbs;
+    if (label === 'Fat') return goals.fat;
+    if (label === 'Fiber') return goals.fiber ?? 30;
+    if (label === 'Sugar') return 50;
+    if (label === 'Sodium') return 2300;
+    return undefined;
   };
-  return [...new Set(Array.isArray(selected) ? selected : [])].slice(0, 2).flatMap(label => {
+  return labels.flatMap(label => {
     const meta = HOME_NUTRIENT_TARGETS[label];
     if (!meta) return [];
     const micro = microRows.find(row => row.label === label);
+    const targetValue = directTarget(label);
     const microSource = micro
-      ? { value: micro.known ? micro.value : null, target: direct[label]?.target ?? micro.rda, partial: micro.known && (micro.coveragePct ?? 100) < 100 }
+      ? { value: micro.known ? micro.value : null, target: targetValue ?? micro.rda, partial: micro.known && (micro.coveragePct ?? 100) < 100 }
       : null;
-    const source = (label === 'Fiber' || label === 'Sugar' || label === 'Sodium')
-      ? microSource ?? direct[label]!
-      : direct[label] ?? microSource ?? { value: null, target: meta.target };
+    const isMacro = label === 'Protein' || label === 'Carbs' || label === 'Fat';
+    let source: { value: number | null; target: number; partial?: boolean };
+    if (!isMacro && microSource) {
+      source = microSource;
+    } else if (isMacro || targetValue !== undefined) {
+      let value = 0;
+      let known = 0;
+      for (const entry of entries) {
+        const item = label === 'Protein' ? entry.macros.protein
+          : label === 'Carbs' ? entry.macros.carbs
+          : label === 'Fat' ? entry.macros.fat
+          : label === 'Fiber' ? entry.fiber ?? entry.micronutrients?.fiber_g
+          : label === 'Sugar' ? entry.sugar ?? entry.micronutrients?.sugar_g
+          : entry.sodiumMg ?? entry.micronutrients?.sodium_mg;
+        if (item !== undefined) known += 1;
+        value += isMacro ? item as number : item ?? 0;
+      }
+      source = { value: isMacro || known ? value : null, target: targetValue ?? meta.target, partial: !isMacro && known > 0 && known < entries.length };
+    } else source = { value: null, target: meta.target };
     const target = Number.isFinite(source.target) && source.target > 0 ? source.target : meta.target;
     const value = source.value !== null && Number.isFinite(source.value) ? source.value : null;
     return [{

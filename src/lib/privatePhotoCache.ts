@@ -5,7 +5,8 @@ import {
   privatePhotoCacheAccountFolder,
   privatePhotoCacheExtensionForMime,
   privatePhotoCacheFileName,
-  privatePhotoCacheFilesToPrune,
+  privatePhotoCacheParsedFilesToPrune,
+  type ParsedPrivatePhotoCacheFile,
   privatePhotoCacheIdentity,
   privatePhotoCacheMemoryKey,
 } from '../../shared/privatePhotoCacheLogic';
@@ -219,38 +220,41 @@ function pruneAccount(accountId: string): PhotoIndex | null {
     return null;
   }
   const prunedIdentities = new Set<string>();
-  const files: { file: File; name: string }[] = [];
-  for (const file of rawFiles) {
-    const name = file.name;
-    const tmp = name.match(/^\.tmp-[a-f0-9]+-(\d+)-/i);
-    if (tmp && Date.now() - Number(tmp[1]) > 60 * 60 * 1000) {
-      deleteFile(file);
-      continue;
-    }
-    const size = file.size;
-    if (size === 0) {
-      const parsed = parsePrivatePhotoCacheFileName(name);
-      if (parsed) {
-        deleteFile(file);
-        // The empty file may be the one memory points at. Its mark
-        // must go with it, same as a pruned file below.
-        prunedIdentities.add(parsed.identity);
+  const files: { file: File; meta: ParsedPrivatePhotoCacheFile }[] = [];
+  const leftovers: { file: File; identity?: string }[] = [];
+  // Gather a complete snapshot before cleanup. A failed native stat is
+  // not proof that the rest of the directory vanished.
+  try {
+    for (const file of rawFiles) {
+      const name = file.name;
+      const tmp = name.match(/^\.tmp-[a-f0-9]+-(\d+)-/i);
+      if (tmp && Date.now() - Number(tmp[1]) > 60 * 60 * 1000) {
+        leftovers.push({ file });
+        continue;
       }
+      const size = file.size;
+      const meta = parsePrivatePhotoCacheFileName(name);
+      if (!meta) continue;
+      if (size === 0) leftovers.push({ file, identity: meta.identity });
+      else if ((size ?? 0) > 0) files.push({ file, meta });
     }
-    if ((size ?? 0) > 0) files.push({ file, name });
+  } catch {
+    directoryIndex.delete(accountId);
+    return null;
   }
-  // Use the immutable names from this maintenance pass, not repeated native
-  // File getters. The same survivor index resolves the newly published URI.
-  const deleted = new Set(privatePhotoCacheFilesToPrune(files));
+  for (const entry of leftovers) {
+    deleteFile(entry.file);
+    if (entry.identity) prunedIdentities.add(entry.identity);
+  }
+  const deleted = new Set(privatePhotoCacheParsedFilesToPrune(files));
   const index: PhotoIndex = new Map();
   for (const entry of files) {
-    const parsed = parsePrivatePhotoCacheFileName(entry.name);
-    if (deleted.has(entry)) {
+    const { meta } = entry;
+    if (deleted.has(entry.file)) {
       deleteFile(entry.file);
-      if (parsed) prunedIdentities.add(parsed.identity);
-    } else if (parsed) {
-      // The prune helper keeps exactly one positive file for each identity.
-      index.set(parsed.identity, { file: entry.file, storedAt: parsed.storedAt });
+      prunedIdentities.add(meta.identity);
+    } else {
+      index.set(meta.identity, { file: entry.file, storedAt: meta.storedAt });
     }
   }
   if (prunedIdentities.size) {
@@ -333,10 +337,17 @@ function storePhotoBytes(
     throw error;
   }
   // Memory is set only after prune confirms the file survived.
-  const ready = pruneAccount(accountId)?.get(identity)?.file;
-  if (!ready) throw new Error('This photo could not be saved on this phone. Please try again.');
-  setMemory(key, ready.uri);
-  return ready.uri;
+  const survivors = pruneAccount(accountId);
+  // Maintenance can fail after a completely verified publication. Confirm
+  // that exact file instead of rejecting the completed download. An actual
+  // eviction (successful maintenance with no matching survivor) still fails.
+  const ready = survivors === null
+    ? (tempFile.exists && tempFile.size === download.bytes.length ? tempFile : null)
+    : survivors.get(identity)?.file;
+  if (!ready || !stillCurrent()) throw new Error('This photo could not be saved on this phone. Please try again.');
+  const uri = ready.uri;
+  setMemory(key, uri);
+  return uri;
 }
 
 // Download once and store on the phone. Repeat calls for the same photo

@@ -9,42 +9,59 @@ export const WEIGHT_CHART = {
   bottom: 154,
 } as const;
 
-const dayNumber = (date: string) => {
-  const [year, month, day] = date.split('-').map(Number);
-  return Date.UTC(year!, month! - 1, day!) / 86400000;
-};
-
-const isValidEntry = (item: WeightEntry) => {
-  if (!Number.isFinite(item.weight) || item.weight <= 0) return false;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(item.date);
-  if (!match) return false;
-  const parsed = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
-  return parsed.getUTCFullYear() === Number(match[1]) && parsed.getUTCMonth() === Number(match[2]) - 1 && parsed.getUTCDate() === Number(match[3]);
-};
+// Validate and convert the date once, not during sort comparisons and
+// again while plotting every point. Numeric calendar days preserve the
+// ordering of valid YYYY-MM-DD strings, including stable equal-day rows.
+function validDayNumber(date: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) return null;
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  const time = Date.UTC(year, month - 1, day);
+  const parsed = new Date(time);
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day
+    ? time / 86400000 : null;
+}
 
 export function buildWeightChart(entries: WeightEntry[], targetWeight: number) {
-  const data = entries.filter(isValidEntry).sort((a, b) => a.date.localeCompare(b.date));
-  const safeTarget = Number.isFinite(targetWeight) && targetWeight > 0 ? targetWeight : (data.at(-1)?.weight ?? 0);
-  const values = [...data.map((item) => item.weight), safeTarget].filter((value) => Number.isFinite(value) && value > 0);
-  const rawMin = values.length ? Math.min(...values) : 0;
-  const rawMax = values.length ? Math.max(...values) : 1;
+  const ordered: { item: WeightEntry; day: number; weight: number }[] = [];
+  let rawMin = Infinity;
+  let rawMax = -Infinity;
+  for (const item of entries) {
+    const weight = item.weight;
+    if (!Number.isFinite(weight) || weight <= 0) continue;
+    const day = validDayNumber(item.date);
+    if (day === null) continue;
+    ordered.push({ item, day, weight });
+    rawMin = Math.min(rawMin, weight);
+    rawMax = Math.max(rawMax, weight);
+  }
+  ordered.sort((a, b) => a.day - b.day);
+  const data = ordered.map(entry => entry.item);
+  const safeTarget = Number.isFinite(targetWeight) && targetWeight > 0 ? targetWeight : (ordered.at(-1)?.weight ?? 0);
+  if (safeTarget > 0) {
+    rawMin = Math.min(rawMin, safeTarget);
+    rawMax = Math.max(rawMax, safeTarget);
+  }
+  // Avoid spreading an unbounded restored history into Math.min/max.
+  if (rawMin === Infinity) rawMin = 0;
+  if (rawMax === -Infinity) rawMax = 1;
   const span = rawMax - rawMin;
   const padding = Math.max(0.5, span * 0.16);
   const min = Math.floor((rawMin - padding) * 2) / 2;
   const max = Math.ceil((rawMax + padding) * 2) / 2;
   const yFor = (value: number) => WEIGHT_CHART.bottom - ((value - min) / Math.max(0.5, max - min)) * (WEIGHT_CHART.bottom - WEIGHT_CHART.top);
-  const firstDay = data.length ? dayNumber(data[0]!.date) : 0;
-  const lastDay = data.length ? dayNumber(data.at(-1)!.date) : 0;
-  const points = data.map((item, index) => {
+  const firstDay = ordered[0]?.day ?? 0;
+  const lastDay = ordered.at(-1)?.day ?? 0;
+  const points = ordered.map(({ item, day, weight }, index) => {
     const ratio = data.length === 1
       ? 0.5
       : lastDay > firstDay
-        ? (dayNumber(item.date) - firstDay) / (lastDay - firstDay)
+        ? (day - firstDay) / (lastDay - firstDay)
         : index / (data.length - 1);
     return {
       ...item,
       x: WEIGHT_CHART.left + ratio * (WEIGHT_CHART.right - WEIGHT_CHART.left),
-      y: yFor(item.weight),
+      y: yFor(weight),
     };
   });
   const line = points.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' ');
@@ -52,8 +69,8 @@ export function buildWeightChart(entries: WeightEntry[], targetWeight: number) {
     ? `${line} L${points.at(-1)!.x.toFixed(1)},${WEIGHT_CHART.bottom} L${points[0]!.x.toFixed(1)},${WEIGHT_CHART.bottom} Z`
     : '';
   const ticks = [max, (min + max) / 2, min].map((value) => ({ value, y: yFor(value) }));
-  const latest = data.at(-1)?.weight;
-  const first = data[0]?.weight;
+  const latest = ordered.at(-1)?.weight;
+  const first = ordered[0]?.weight;
 
   return {
     data,

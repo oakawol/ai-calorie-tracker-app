@@ -164,9 +164,11 @@ export default function ProgressScreen() {
   const visibleSteps = visibleStepsSnapshot(stepsSnapshot, n.user?.id, localDate());
   const steps = visibleSteps?.steps ?? null;
   const stepsNote = visibleSteps?.note ?? `Checking ${HEALTH_PROVIDER_NAME} for today steps.`;
-  const [cameraOpen, setCameraOpen] = useState(false);
-  const [photoBusy, setPhotoBusy] = useState(false);
-  const photoBusyRef = useRef(false);
+  const [cameraScope, setCameraScope] = useState<typeof weightScope | null>(null);
+  const cameraOpen = cameraScope === weightScope;
+  const [photoBusyScope, setPhotoBusyScope] = useState<typeof weightScope | null>(null);
+  const photoBusy = photoBusyScope === weightScope;
+  const photoBusyRef = useRef<{ scope: typeof weightScope } | null>(null);
   const [savingWeight, setSavingWeight] = useState(false);
   // A distinct account lifetime and sheet visit prevent a late save from
   // closing a newly opened editor, even after switching A → B → A.
@@ -295,14 +297,16 @@ export default function ProgressScreen() {
   useEffect(() => {
     setOpenedWeight(null);
     setOpenedWrapped(null);
-    setCameraOpen(false);
+    setCameraScope(current => current === weightScope ? current : null);
+    if (photoBusyRef.current?.scope !== weightScope) photoBusyRef.current = null;
+    setPhotoBusyScope(current => current === weightScope ? current : null);
     setWeightDraft(current => current.raw ? { ...current, raw: '' } : current);
     setError('');
     setGoalCelebration(0);
     savingWeightRef.current = null;
     weightVisitRef.current += 1;
     setSavingWeight(false);
-  }, [n.user?.id]);
+  }, [weightScope]);
   useEffect(() => {
     if (!focused || !appActive) return;
     void loadSteps();
@@ -325,7 +329,12 @@ export default function ProgressScreen() {
 
   // Stable so the memoised photos card only rerenders when progressPhotos
   // itself changes, not on every Progress render.
-  const handleAddPhotoPress = useCallback(() => { if (photoBusyRef.current) return; setError(''); setCameraOpen(true); }, []);
+  const handleAddPhotoPress = useCallback(() => {
+    const scope = currentWeightScope.current;
+    if (!scope || photoBusyRef.current?.scope === scope) return;
+    setError('');
+    setCameraScope(scope);
+  }, []);
   const bodyError = useCallback((owner: string | undefined, message: string) => { if (userRef.current === owner) setError(message); }, []);
 
   const progressPhotoDate = (createdAt?: string): string => {
@@ -338,11 +347,11 @@ export default function ProgressScreen() {
     }
   };
 
-  const saveOneProgressPhoto = async (result: ChatCameraPhotoResult, owner: string | undefined) => {
+  const saveOneProgressPhoto = async (result: ChatCameraPhotoResult, isCurrent: () => boolean) => {
     const uri = result.uri;
     const date = progressPhotoDate(result.createdAt);
     const assertOwner = () => {
-      if (userRef.current !== owner) throw new Error('Account changed. Photo was not added to the new account.');
+      if (!isCurrent()) throw new Error('Account changed. Photo was not added to the new account.');
     };
     assertOwner();
     let base64 = await preparePhotoBase64(uri, undefined, undefined, 1080);
@@ -365,38 +374,42 @@ export default function ProgressScreen() {
     }
     assertOwner();
     await n.addProgressPhoto(photoId ? { date, photoId } : { date, image: `data:image/jpeg;base64,${base64}` });
+    assertOwner();
   };
 
   const saveProgressPhotos = async (results: ChatCameraPhotoResult[]) => {
-    if (photoBusyRef.current || results.length === 0) return;
-    const owner = n.user?.id;
-    photoBusyRef.current = true;
-    setPhotoBusy(true);
+    if (currentWeightScope.current !== weightScope || photoBusyRef.current?.scope === weightScope || !results.length) return;
+    const request = { scope: weightScope };
+    photoBusyRef.current = request;
+    const isCurrent = () => currentWeightScope.current === weightScope && photoBusyRef.current === request;
+    setPhotoBusyScope(weightScope);
     setError('');
     let saved = 0;
     let firstError: Error | null = null;
     try {
       for (const result of results) {
         try {
-          await saveOneProgressPhoto(result, owner);
+          await saveOneProgressPhoto(result, isCurrent);
           saved += 1;
         } catch (captureError) {
           firstError ??= captureError instanceof Error ? captureError : new Error('Photo could not save.');
-          if (userRef.current !== owner) break;
+          if (!isCurrent()) break;
         }
       }
-      if (saved > 0) void hapticGoalCelebration();
-      if (userRef.current === owner) {
+      if (isCurrent()) {
+        if (saved > 0) void hapticGoalCelebration();
         if (firstError) {
           setError(saved > 0
             ? `${saved} of ${results.length} progress photos saved. ${firstError.message}`
             : firstError.message);
         }
-        setCameraOpen(false);
+        setCameraScope(current => current === weightScope ? null : current);
       }
     } finally {
-      photoBusyRef.current = false;
-      setPhotoBusy(false);
+      if (photoBusyRef.current === request) {
+        photoBusyRef.current = null;
+        setPhotoBusyScope(current => current === weightScope ? null : current);
+      }
     }
   };
 
@@ -606,10 +619,10 @@ export default function ProgressScreen() {
       {cameraOpen && <ChatCamera
         visible={cameraOpen}
         roomName="Progress photo"
-        onClose={() => setCameraOpen(false)}
+        onClose={() => setCameraScope(current => current === weightScope ? null : current)}
         onPhoto={(result) => void saveProgressPhotos([result])}
         onPhotos={(results) => void saveProgressPhotos(results)}
-        onVideo={() => setCameraOpen(false)}
+        onVideo={() => setCameraScope(current => current === weightScope ? null : current)}
         colors={{ accent: C.coral, onAccent: C.onAccent, surface: C.card, text: C.text }}
       />}
     </Page>

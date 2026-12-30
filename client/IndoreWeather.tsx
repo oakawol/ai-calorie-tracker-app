@@ -1,6 +1,6 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
 import { useFocusEffect } from 'expo-router';
-import { useMotionAppState } from './motionEnvironment';
+import { useMotionAppState, useReducedMotion } from './motionEnvironment';
 import Cloud from 'lucide-react-native/icons/cloud';
 import CloudFog from 'lucide-react-native/icons/cloud-fog';
 import CloudLightning from 'lucide-react-native/icons/cloud-lightning';
@@ -77,15 +77,25 @@ export default React.memo(function IndoreWeather() {
   const [open, setOpen] = useState(false);
   const [focused, setFocused] = useState(false);
   const foreground = useMotionAppState() === 'active';
+  const reducedMotion = useReducedMotion(true);
   const visibleRef = useRef(false);
   const refreshSequence = useRef(0);
   const mounted = useRef(true);
   const scale = useStableAnimatedValue(0.92);
   const opacity = useStableAnimatedValue(0);
+  const detailSequence = useRef(0);
+  const detailAnimation = useRef<Animated.CompositeAnimation | null>(null);
+  const closingRef = useRef(false);
+  const closeWatchdog = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      closingRef.current = false;
+      if (closeWatchdog.current) clearTimeout(closeWatchdog.current);
+      detailAnimation.current?.stop();
+    };
   }, []);
 
   const refresh = useCallback(async (force = false) => {
@@ -130,30 +140,58 @@ export default React.memo(function IndoreWeather() {
     };
   }, [foreground, refresh]));
 
+  const restartDetailMotion = () => {
+    const sequence = ++detailSequence.current;
+    if (closeWatchdog.current) { clearTimeout(closeWatchdog.current); closeWatchdog.current = null; }
+    detailAnimation.current?.stop();
+    detailAnimation.current = null;
+    return sequence;
+  };
   const showDetail = () => {
+    restartDetailMotion();
+    closingRef.current = false;
     void hapticStrongSelection();
     setOpen(true);
-    scale.setValue(0.92);
-    opacity.setValue(0);
-    Animated.parallel([
+    scale.setValue(reducedMotion ? 1 : 0.92);
+    opacity.setValue(reducedMotion ? 1 : 0);
+    if (reducedMotion) return;
+    const animation = Animated.parallel([
       Animated.spring(scale, { toValue: 1, useNativeDriver: true, speed: 22, bounciness: 5 }),
       Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-    ]).start();
+    ]);
+    detailAnimation.current = animation;
+    animation.start();
   };
 
   const closeDetail = () => {
+    if (closingRef.current) return;
+    const sequence = restartDetailMotion();
+    closingRef.current = true;
     void hapticButtonPress();
-    Animated.parallel([
+    const finish = () => {
+      if (!mounted.current || detailSequence.current !== sequence || !closingRef.current) return;
+      closingRef.current = false;
+      if (closeWatchdog.current) { clearTimeout(closeWatchdog.current); closeWatchdog.current = null; }
+      detailAnimation.current = null;
+      setOpen(false);
+    };
+    if (reducedMotion) { finish(); return; }
+    const animation = Animated.parallel([
       Animated.timing(scale, { toValue: 0.94, duration: 140, useNativeDriver: true }),
       Animated.timing(opacity, { toValue: 0, duration: 140, useNativeDriver: true }),
-    ]).start(({ finished }) => { if (finished && mounted.current) setOpen(false); });
+    ]);
+    detailAnimation.current = animation;
+    // An interrupted native animation can omit completion. The sheet
+    // should still close; a stale completion cannot close a reopened sheet.
+    closeWatchdog.current = setTimeout(finish, 280);
+    animation.start(finish);
   };
 
   // Glass tokens and the updated clock are read several times below.
   // Compute each once per render instead of at every use site.
   const glass = glassTokens(C);
-  const updatedLabel = weather ? updatedClock(weather.updatedAt) : '';
-  const detailTiles = weather ? [
+  const updatedLabel = open && weather ? updatedClock(weather.updatedAt) : '';
+  const detailTiles = open && weather ? [
     ['Humidity', Math.round(weather.humidity) + '%'],
     ['Wind', Math.round(weather.windKph) + ' km/h'],
     ['Rain chance', weather.rainChance === null ? 'Unknown' : Math.round(weather.rainChance) + '%'],

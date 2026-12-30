@@ -149,6 +149,17 @@ export interface CompanionPick {
 }
 
 function opener(line: string): string { return line.split(/[.!?]/, 1)[0] ?? line; }
+// Lazily cache the stable opening text only for categories that use it.
+// No added startup parsing, and repeated draws avoid hundreds of regex splits.
+const openingCache = new Map<CompanionCategory, readonly string[]>();
+function categoryOpeners(category: CompanionCategory): readonly string[] {
+  let openings = openingCache.get(category);
+  if (!openings) {
+    openings = COMPANION_LINES[category].map(opener);
+    openingCache.set(category, openings);
+  }
+  return openings;
+}
 
 /**
  * Draw uniformly from unused entries, preferring a different opening phrase
@@ -172,8 +183,9 @@ export function pickCompanionLine(
     for (let i = 0; i < lines.length; i++) if (i !== last || lines.length === 1) available.push(i);
   }
   if ((category === 'foodLogged' || category === 'water') && last !== undefined && available.length > 1) {
-    const previous = opener(lines[last]!);
-    const alternatives = available.filter(i => opener(lines[i]!) !== previous);
+    const openings = categoryOpeners(category);
+    const previous = openings[last];
+    const alternatives = available.filter(i => openings[i] !== previous);
     if (alternatives.length) available = alternatives;
   }
   const r = random();
