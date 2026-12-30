@@ -195,6 +195,21 @@ export function subscribeVideoUploads(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
+/** Publish the initial read only when it did not already emit a newer snapshot. */
+export function watchVideoUploads(accountId: string, listener: Listener): () => void {
+  let watching = true;
+  let received = false;
+  const stop = subscribeVideoUploads(records => {
+    if (!watching || !isCurrentAccount(accountId)) return;
+    received = true;
+    listener(records);
+  });
+  void loadVideoUploads(accountId).then(records => {
+    if (watching && !received && isCurrentAccount(accountId)) listener(records);
+  }).catch(() => undefined);
+  return () => { watching = false; stop(); };
+}
+
 const pendingVideoHydrations = new Map<string, Promise<void>>();
 
 async function hydrateVideoUploads(accountId: string): Promise<VideoUploadRecord[]> {

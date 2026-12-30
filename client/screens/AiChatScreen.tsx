@@ -1188,10 +1188,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   async function ensureActionConversationKey(startKey: string): Promise<string> {
     if (startKey !== 'local-new') return startKey;
     const ownerAtStart = ownerRef.current;
+    const epoch = memoryOwnerEpochRef.current;
     const intent = conversationIntentRef.current;
     try {
       const conversation = await oracleCreateChatConversation();
-      if (ownerRef.current !== ownerAtStart) return startKey;
+      if (ownerRef.current !== ownerAtStart || memoryOwnerEpochRef.current !== epoch) return startKey;
       const local = localMessagesRef.current.get(startKey) ?? [];
       if (local.length) localMessagesRef.current.set(conversation.id, mergeChatMessages(localMessagesRef.current.get(conversation.id) ?? [], local));
       localMessagesRef.current.delete(startKey);
@@ -1302,8 +1303,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     }
   }
 
-  async function handleChatAction(action: ChatAction, key: string, ownerAtStart: string | undefined = ownerRef.current) {
-    if (ownerRef.current !== ownerAtStart) return;
+  async function handleChatAction(action: ChatAction, key: string, ownerAtStart: string | undefined, epoch: number) {
+    const sessionCurrent = () => ownerRef.current === ownerAtStart && memoryOwnerEpochRef.current === epoch;
+    if (!sessionCurrent()) return;
     const actionToday = diaryRef.current.todayDate;
     if (action.kind === 'invalid_action') {
       appendLocalMessages([assistantMessage(action.message)], key, ownerAtStart);
@@ -1311,15 +1313,16 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     }
     if (action.kind === 'add_water') {
       try {
-        if (ownerRef.current !== ownerAtStart) return;
+        if (!sessionCurrent()) return;
         const entry = await n.addWater(action.amountMl, actionToday);
-        if (ownerRef.current !== ownerAtStart) return;
+        if (!sessionCurrent()) return;
         const fresh = diaryRef.current;
         const counted = fresh.waterLogs.some(log => log.id === entry.id);
         const totalMl = waterTotalMlForDay(fresh.waterLogs, fresh.logs, actionToday) + (counted ? 0 : action.amountMl);
         const reply = assistantMessage(`Done. Added ${waterText(action.amountMl)} of water. Your total for today is now ${waterText(totalMl)}, including water from food.`);
         appendActionReply(reply, { kind: 'water', status: 'done', amountMl: action.amountMl, totalMl, waterLogId: entry.id, waterLog: entry, date: actionToday }, key, ownerAtStart);
       } catch {
+        if (!sessionCurrent()) return;
         appendLocalMessages([assistantMessage('Water could not be added, so nothing was saved. Please try again in a little while, for example: add 250 ml water.')], key, ownerAtStart);
       }
       return;
@@ -1327,7 +1330,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     if (action.kind === 'add_food') {
       try {
         const catalogue = await loadIndianFoods();
-        if (ownerRef.current !== ownerAtStart) return;
+        if (!sessionCurrent()) return;
         const found = searchIndianFoods(action.query, catalogue, getStore().recentFoods, 5)[0];
         if (!found) {
           appendLocalMessages([assistantMessage(`"${action.query}" was not found in the food list, so nothing was added. Try a clearer name, or search for it on the Log screen. I will not make up nutrition numbers.`)], key, ownerAtStart);
@@ -1341,6 +1344,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         const reply = assistantMessage(`Add this one? Check the nutrition below. It will go into your diary under ${MEAL_LABELS[action.meal]} only after you tap Confirm.`);
         appendActionReply(reply, { kind: 'food', status: 'pending', food, meal: action.meal, date: actionToday }, key, ownerAtStart);
       } catch {
+        if (!sessionCurrent()) return;
         appendLocalMessages([assistantMessage('Food search did not work, so nothing was added. Please try again in a little while.')], key, ownerAtStart);
       }
       return;
@@ -1348,12 +1352,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     if (action.kind === 'log_weight') {
       const previousWeightKg = diaryRef.current.weights.find(log => log.date === actionToday)?.weight;
       try {
-        if (ownerRef.current !== ownerAtStart) return;
+        if (!sessionCurrent()) return;
         await n.addWeight(action.weightKg, actionToday);
-        if (ownerRef.current !== ownerAtStart) return;
+        if (!sessionCurrent()) return;
         const reply = assistantMessage(`Done. Logged today's weight as ${weightText(action.weightKg)}.`);
         appendActionReply(reply, { kind: 'weight', status: 'done', weightKg: action.weightKg, previousWeightKg, date: actionToday }, key, ownerAtStart);
       } catch {
+        if (!sessionCurrent()) return;
         appendLocalMessages([assistantMessage('Weight could not be logged, so nothing was changed. Please try again in a little while.')], key, ownerAtStart);
       }
       return;
@@ -1438,14 +1443,15 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     }
     if (action.kind === 'remember_memory') {
       try {
-        if (ownerRef.current !== ownerAtStart) return;
+        if (!sessionCurrent()) return;
         const memory = await oracleCreateCoachMemory(action.text);
-        if (ownerRef.current !== ownerAtStart) return;
+        if (!sessionCurrent()) return;
         memoryListEpochRef.current += 1;
         setMemories(current => [memory, ...current.filter(item => item.id !== memory.id)]);
         const reply = assistantMessage(`Saved to Coach memory: ${memory.text}`);
         appendActionReply(reply, { kind: 'memory', status: 'done', memory }, key, ownerAtStart);
       } catch {
+        if (!sessionCurrent()) return;
         appendLocalMessages([assistantMessage('That memory could not be saved, so I will not claim to remember it. Please try again.')], key, ownerAtStart);
       }
       return;
@@ -1470,18 +1476,21 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     }
     const previousStepsGoal = diaryRef.current.profile.dailyStepsGoal;
     try {
-      if (ownerRef.current !== ownerAtStart) return;
+      if (!sessionCurrent()) return;
       await n.updateProfile({ dailyStepsGoal: action.stepsGoal });
-      if (ownerRef.current !== ownerAtStart) return;
+      if (!sessionCurrent()) return;
       const reply = assistantMessage(`Done. Set your daily steps goal to ${action.stepsGoal.toLocaleString()} steps.`);
       appendActionReply(reply, { kind: 'steps', status: 'done', stepsGoal: action.stepsGoal, previousStepsGoal }, key, ownerAtStart);
     } catch {
+      if (!sessionCurrent()) return;
       appendLocalMessages([assistantMessage('Your steps goal could not be set, so nothing was changed. Please try again in a little while.')], key, ownerAtStart);
     }
   }
 
   async function sendLocalAction(message: string, action: ChatAction, fromSplit = false) {
     const ownerAtStart = ownerRef.current;
+    const epoch = memoryOwnerEpochRef.current;
+    const sessionCurrent = () => ownerRef.current === ownerAtStart && memoryOwnerEpochRef.current === epoch;
     sendingRef.current = true;
     void hapticButtonPress();
     setBusy(true);
@@ -1498,15 +1507,16 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     scrollToEnd(true);
     try {
       const key = await ensureActionConversationKey(startKey);
-      if (ownerRef.current !== ownerAtStart) return;
-      await handleChatAction(action, key, ownerAtStart);
-      if (ownerRef.current === ownerAtStart && (action.kind === 'remember_memory' || action.kind === 'forget_memory')) {
+      if (!sessionCurrent()) return;
+      await handleChatAction(action, key, ownerAtStart, epoch);
+      if (sessionCurrent() && (action.kind === 'remember_memory' || action.kind === 'forget_memory')) {
         void refreshMemories(true).catch(() => undefined);
       }
     } catch {
+      if (!sessionCurrent()) return;
       appendLocalMessages([assistantMessage('That action could not be completed, so nothing was added or changed. Please try again in a little while.')], startKey, ownerAtStart);
     } finally {
-      if (ownerRef.current === ownerAtStart) {
+      if (sessionCurrent()) {
         sendingRef.current = false;
         setBusy(false);
         scrollToEnd();
@@ -2105,23 +2115,26 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     const action = parseChatAction(text, { glassSizeMl: n.appSettings.glassSizeMl });
     if (!action) return false;
     const ownerAtStart = ownerRef.current;
+    const epoch = memoryOwnerEpochRef.current;
+    const sessionCurrent = () => ownerRef.current === ownerAtStart && memoryOwnerEpochRef.current === epoch;
     const startKey = voiceBaseConversationRef.current ?? activeIdRef.current ?? 'local-new';
     voiceHandledActionAtRef.current = Date.now();
     void (async () => {
       const key = await ensureActionConversationKey(startKey);
-      if (ownerRef.current !== ownerAtStart) return;
-      await handleChatAction(action, key, ownerAtStart);
-      if (ownerRef.current !== ownerAtStart) return;
+      if (!sessionCurrent()) return;
+      await handleChatAction(action, key, ownerAtStart, epoch);
+      if (!sessionCurrent()) return;
       if ((action.kind === 'remember_memory' || action.kind === 'forget_memory') && action.followUp) {
         const followUpAction = parseChatAction(action.followUp, { glassSizeMl: n.appSettings.glassSizeMl });
-        if (followUpAction) await handleChatAction(followUpAction, key, ownerAtStart);
+        if (followUpAction) await handleChatAction(followUpAction, key, ownerAtStart, epoch);
       }
-      if (ownerRef.current !== ownerAtStart) return;
+      if (!sessionCurrent()) return;
       setVoiceActionMessageId(lastAssistantMessageIdRef.current);
       void refreshMemories(true).catch(() => undefined);
     })().catch(() => {
+      if (!sessionCurrent()) return;
       appendLocalMessages([assistantMessage('That action could not be completed, so nothing was added or changed.')], startKey, ownerAtStart);
-      if (ownerRef.current === ownerAtStart) setVoiceActionMessageId(lastAssistantMessageIdRef.current);
+      if (sessionCurrent()) setVoiceActionMessageId(lastAssistantMessageIdRef.current);
     });
     return true;
   }

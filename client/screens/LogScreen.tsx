@@ -559,7 +559,7 @@ type FoodSearchPanelProps = {
   onAddSaved: (routine: SavedFood) => void;
   savedAddingIds: ReadonlySet<string>;
   onManual: () => void;
-  onPackagedSearch: (text: string, onFound: (found: Food[]) => void) => void;
+  onPackagedSearch: (text: string, onFound: (found: Food[]) => void, isCurrent: () => boolean) => void;
   onAiLog: (text: string) => void;
   emptyContent: React.ReactNode;
   onSearchLayout: (y: number) => void;
@@ -581,6 +581,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
   const [packaged, setPackaged] = useState<Food[]>([]);
   const [showAllResults, setShowAllResults] = useState(false);
   const queryRef = useRef('');
+  const packagedRequestRef = useRef<string | null>(null);
   const panelMountedRef = useRef(false);
   useEffect(() => {
     panelMountedRef.current = true;
@@ -603,18 +604,20 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
   }, [query]);
 
   const changeQuery = (value: string) => {
+    if (value.trim() !== queryRef.current.trim()) packagedRequestRef.current = null;
     queryRef.current = value;
     setQuery(value);
     setPackaged(current => current.length ? [] : current);
   };
 
+  const hasSearch = Boolean(normalizeFoodName(debouncedQuery));
   const recentNames = useMemo(
-    () => recentFoods.map(food => normalizeFoodName(food.name)),
-    [recentFoods],
+    () => hasSearch ? recentFoods.map(food => normalizeFoodName(food.name)) : [],
+    [hasSearch, recentFoods],
   );
   const savedNames = useMemo(
-    () => savedFoods.map(routine => normalizeFoodName(routine.name)),
-    [savedFoods],
+    () => hasSearch ? savedFoods.map(routine => normalizeFoodName(routine.name)) : [],
+    [hasSearch, savedFoods],
   );
 
   const searchData = useMemo(() => {
@@ -690,10 +693,11 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
             const searched = queryRef.current.trim();
             // Background jobs can complete after search has been left.
             // Accept only a live panel showing the exact queried text.
-            onPackagedSearch(searched, found => {
-              if (!panelMountedRef.current) return;
-              if (queryRef.current.trim() === searched) setPackaged(found);
-            });
+            packagedRequestRef.current = searched;
+            // Coalesced taps for the same outstanding job can still consume its
+            // result. Merely editing away and back is not another request.
+            const isCurrent = () => panelMountedRef.current && packagedRequestRef.current === searched;
+            onPackagedSearch(searched, found => { if (isCurrent()) setPackaged(found); }, isCurrent);
           }} />
         <Button style={{ flex: 1, minWidth: 132 }} title="Enter manually" secondary onPress={onManual} />
       </View>
@@ -2078,7 +2082,7 @@ export default function LogScreen() {
           });
       }}
       onManual={() => setMode('QuickAdd')}
-      onPackagedSearch={(searchText, onFound) => {
+      onPackagedSearch={(searchText, onFound, isCurrent) => {
         setMessage('');
         const jobOwner = accountOwnerKey;
         aiProcessing.startAiJob({
@@ -2090,9 +2094,9 @@ export default function LogScreen() {
           readyLabel: 'Packaged food results are ready',
           resultRoute: '/log',
           task: signal => searchFoods(searchText, signal, n.user?.id),
-          onResult: found => { if (accountOwnerRef.current !== jobOwner) return; onFound(found); if (!found.length) setMessage('No packaged products found. Try another name.', 'info'); },
-          onError: error => { if (accountOwnerRef.current === jobOwner) setMessage(error.message); },
-          onCancel: () => { if (accountOwnerRef.current === jobOwner) setMessage('Packaged food search cancelled.', 'info'); },
+          onResult: found => { if (accountOwnerRef.current !== jobOwner || !isCurrent()) return; onFound(found); if (!found.length) setMessage('No packaged products found. Try another name.', 'info'); },
+          onError: error => { if (accountOwnerRef.current === jobOwner && isCurrent()) setMessage(error.message); },
+          onCancel: () => { if (accountOwnerRef.current === jobOwner && isCurrent()) setMessage('Packaged food search cancelled.', 'info'); },
         });
       }}
       onAiLog={mealText => {

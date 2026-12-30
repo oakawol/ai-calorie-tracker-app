@@ -129,7 +129,7 @@ import { chatSlideInClaimed, claimChatSlideIn } from '../../shared/chatSlideIn';
 import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, secretUnreadCount, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
 import { registerStrictRoomQueueDraftCleanup, commitRoomQueueEntries, hasUnsettledRoomQueueSave, roomQueueAccountGeneration, removeRoomQueueEntries, claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, partitionTerminalRoomQueue, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, pendingQueueOrderReservationRoomIds, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, recordQueueClaimRacePark, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
-import { cancelVideoUpload, isMissingVideoUploadSource, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
+import { cancelVideoUpload, isMissingVideoUploadSource, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, watchVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
 import { captureRoomCacheWriteFence, type RoomCacheWriteFence, clearRoomCache, clearRoomTombstones, flushCachedRooms, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { activeChatMediaCacheAccount, clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
@@ -2692,22 +2692,26 @@ function VideoUploadCards({ accountId, roomId, heavyChat, customWallpaper, glass
   blurTint: React.ComponentProps<typeof GuardedBlurView>['tint'];
   scheme: ReturnType<typeof useColorScheme>;
 }) {
-  const [records, setRecords] = useState<VideoUploadRecord[]>([]);
   const focused = useIsFocused();
+  const scope = useMemo(() => ({ accountId, roomId, focused }), [accountId, roomId, focused]);
+  const [snapshot, setSnapshot] = useState<{ scope: typeof scope; items: VideoUploadRecord[] } | null>(null);
   useEffect(() => {
-    if (!focused) return;
-    let alive = true;
-    const receive = (items: VideoUploadRecord[]) => {
-      if (alive) setRecords(items.filter(record => record.accountId === accountId && record.roomId === roomId));
-    };
-    const unsubscribe = subscribeVideoUploads(receive);
-    if (accountId) void loadVideoUploads(accountId).then(receive).catch(() => undefined);
-    else setRecords([]);
-    return () => { alive = false; unsubscribe(); };
-  }, [accountId, roomId, focused]);
-  const videoUploads = records.filter(record => record.accountId === accountId && record.roomId === roomId);
+    // Release rows from the previous room even when this room has no uploads.
+    setSnapshot(null);
+    if (!scope.focused || !scope.accountId) return;
+    let previous: VideoUploadRecord[] = [];
+    return watchVideoUploads(scope.accountId, items => {
+      const visible = items.filter(item => item.accountId === scope.accountId && item.roomId === scope.roomId && item.state !== 'done');
+      // Queue rows are replaced rather than mutated. Updates only in other
+      // rooms need not repaint the active chat's upload controls.
+      if (visible.length === previous.length && visible.every((item, i) => item === previous[i])) return;
+      previous = visible;
+      setSnapshot({ scope, items: visible });
+    });
+  }, [scope]);
+  const videoUploads = snapshot?.scope === scope ? snapshot.items : [];
   return <>
-      {videoUploads.filter(record => record.roomId === roomId && record.state !== 'done').map(record => {
+      {videoUploads.map(record => {
         const fraction = videoUploadProgress(record);
         const label = record.pausedByUser || record.state === 'paused'
           ? 'Video upload paused'
@@ -3811,7 +3815,7 @@ export default function RoomChatScreen() {
     const refreshedDoneIds = new Set<string>();
     const effectAccount = captureAccount();
     let alive = true;
-    const unsubscribe = subscribeVideoUploads(records => {
+    const unsubscribe = watchVideoUploads(accountId, records => {
       if (!alive || !isCapturedAccountCurrent(effectAccount)) return;
       const mine = records.filter(record => record.accountId === accountId);
       videoUploadsRef.current = mine;
@@ -3833,7 +3837,6 @@ export default function RoomChatScreen() {
         }).catch(() => undefined);
       }
     });
-    void loadVideoUploads(accountId).then(records => { if (alive && isCapturedAccountCurrent(effectAccount)) videoUploadsRef.current = records; }).catch(() => undefined);
     void reconcileVideoUploads(accountId);
     return () => { alive = false; unsubscribe(); };
   }, [accountId, captureAccount, isCapturedAccountCurrent, recordHistoryGaps, safeHistoryPage]);
