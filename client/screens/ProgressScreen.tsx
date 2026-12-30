@@ -267,22 +267,26 @@ export default function ProgressScreen() {
     const date = localDate();
     const isCurrent = () => request === stepsRequest.current && userRef.current === owner
       && stepsVisibleRef.current && localDate() === date;
+    const publish = (steps: number | null, note: string) => {
+      if (!isCurrent()) return;
+      setStepsSnapshot(previous => previous?.owner === owner && previous?.date === date && previous.steps === steps && previous.note === note
+        ? previous : { owner, date, steps, note });
+    };
     try {
-      const status = await getHealthStatus(owner);
+      // Progress shows steps only: do not inspect the user's unrelated
+      // HealthKit write permissions or fetch energy, weight and sleep.
+      const status = await getHealthStatus(owner, { stepsOnly: true });
       if (!isCurrent()) return;
       if (!status.enabled) {
-        setStepsSnapshot({ owner, date, steps: null, note: `Connect ${HEALTH_PROVIDER_NAME} in Settings to see real steps here. No step count is invented.` });
+        publish(null, `Connect ${HEALTH_PROVIDER_NAME} in Settings to see real steps here. No step count is invented.`);
         return;
       }
-      const summary = await readHealthSummary(date, owner);
-      if (!isCurrent()) return;
-      if (summary.date !== date) return;
+      const summary = await readHealthSummary(date, owner, { stepsOnly: true });
+      if (!isCurrent() || summary.date !== date) return;
       const note = summary.steps === null ? `${HEALTH_PROVIDER_NAME} shared no step reading for today.` : `From ${HEALTH_PROVIDER_NAME} today.`;
-      setStepsSnapshot(previous => previous?.owner === owner && previous?.date === date && previous.steps === summary.steps && previous.note === note
-        ? previous : { owner, date, steps: summary.steps, note });
+      publish(summary.steps, note);
     } catch {
-      if (!isCurrent()) return;
-      setStepsSnapshot({ owner, date, steps: null, note: `${HEALTH_PROVIDER_NAME} steps could not load right now.` });
+      publish(null, `${HEALTH_PROVIDER_NAME} steps could not load right now.`);
     }
   }, [n.user?.id]);
 

@@ -35,7 +35,7 @@ import type { Profile } from '../../shared/types';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { usePullRefresh } from '../usePullRefresh';
-import { formatHeightCm, formatWaterMl, formatWeightKg, heightCmFromInput, waterMlFromInput, waterValueMl, weightKgFromInput, weightValueKg, weeklyRateKgFromInput, weeklyRateValueKg, isValidWeightKg } from '../../shared/appSettingsLogic';
+import { formatHeightCm, formatWaterMl, formatWeightKg, heightCmFromInput, waterMlFromInput, waterValueMl, weightKgFromInput, weightValueKg, weeklyRateKgFromInput, weeklyRateValueKg, isValidWeightKg, weightHistoryBounds } from '../../shared/appSettingsLogic';
 import { FeedbackPressable } from '../Motion';
 import { convertNumberDraft, convertProfileRawDraft, formatHeightDraft } from '../../shared/profileDrafts';
 
@@ -240,19 +240,7 @@ export default function ProfileScreen() {
       return { finalTargets: null, minBurn: null };
     }
   }, [p]);
-  // Journey cards only need the endpoints. Preserve the stable sort's
-  // first/last tie semantics without cloning and sorting all weight logs.
-  const weightRange = useMemo(() => {
-    let firstDate: string | undefined, lastDate: string | undefined;
-    let first: number | undefined, last: number | undefined;
-    for (const entry of n.weights) {
-      const date = entry.date;
-      if (!(date <= n.todayDate) || !isValidWeightKg(entry.weight)) continue;
-      if (firstDate === undefined || date.localeCompare(firstDate) < 0) { firstDate = date; first = entry.weight; }
-      if (lastDate === undefined || date.localeCompare(lastDate) >= 0) { lastDate = date; last = entry.weight; }
-    }
-    return { first, last };
-  }, [n.weights, n.todayDate]);
+  const weightRange = useMemo(() => weightHistoryBounds(n.weights, n.todayDate), [n.weights, n.todayDate]);
   const { bmr, bmiValue } = useMemo(() => {
     try {
       const latest = weightRange.last;

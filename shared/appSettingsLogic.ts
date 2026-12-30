@@ -1,4 +1,4 @@
-import { localDate, parseLocalDate, shiftDate } from './dates';
+import { calendarDayNumber, localDate, parseLocalDate, shiftDate } from './dates';
 import { stepsKcal } from './nutrition';
 import type { AppSettingsState, FoodLog, Goals, Profile, WeightLog } from './types';
 
@@ -200,16 +200,37 @@ export function ageFromDateOfBirth(dob: string, today: Date = new Date()): numbe
 export function isValidWeightKg(value: number | undefined): value is number {
   return value !== undefined && Number.isFinite(value) && value >= 30 && value <= 400;
 }
+/** Restored weight rows can contain invalid calendar dates. Match Progress's
+ * chart cutoff and keep those rows from becoming a journey endpoint or
+ * updating the account's current weight after a sync. */
+function validWeightDate(date: string): boolean {
+  try { calendarDayNumber(date); return true; } catch { return false; }
+}
+/** First/last valid history weights. Only potential extrema need date
+ * validation; canonical YYYY-MM-DD values compare in calendar order. */
+export function weightHistoryBounds(weights: readonly WeightLog[], today: string): { first?: number; last?: number } {
+  let firstDate: string | undefined, lastDate: string | undefined;
+  let first: number | undefined, last: number | undefined;
+  for (const entry of weights) {
+    const date = entry.date, weight = entry.weight;
+    if (typeof date !== 'string' || date > today || !isValidWeightKg(weight)) continue;
+    const earlier = firstDate === undefined || date < firstDate;
+    const later = lastDate === undefined || date >= lastDate;
+    if ((!earlier && !later) || !validWeightDate(date)) continue;
+    if (earlier) { firstDate = date; first = weight; }
+    if (later) { lastDate = date; last = weight; }
+  }
+  return { first, last };
+}
 /** Last valid weight on or before today. Same-day ties keep the last
- * supplied record just as the old stable sort did, without copying and
- * sorting the user's entire history just to pick one reading. */
+ * supplied record, without copying and sorting the user's history. */
 export function latestPastWeight(weights: readonly WeightLog[], today: string): WeightLog | undefined {
   let latest: WeightLog | undefined;
   let latestDate = '';
   for (const entry of weights) {
     const date = entry.date;
-    if (!(date <= today) || !isValidWeightKg(entry.weight)) continue;
-    if (!latest || date.localeCompare(latestDate) >= 0) {
+    if (typeof date !== 'string' || date > today || !isValidWeightKg(entry.weight)) continue;
+    if ((!latest || date >= latestDate) && validWeightDate(date)) {
       latest = entry;
       latestDate = date;
     }

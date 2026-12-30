@@ -254,6 +254,29 @@ export interface AssistantPlaybackWindow {
   speakingUntilMs: number;
 }
 
+/** The caller exclusively owns its playback reference buffer. Collect the
+ * identical speaker chunks for this microphone frame and discard expired
+ * history in the same traversal, preserving order and byte identities. */
+export function collectCoachEchoChunks<T extends { startMs: number; endMs: number }>(
+  chunks: T[],
+  nowMs: number,
+  windowMs: number,
+): T[] {
+  const matching: T[] = [];
+  let retained = 0;
+  for (let index = 0; index < chunks.length; index += 1) {
+    const chunk = chunks[index]!;
+    const end = chunk.endMs;
+    if (chunk.startMs <= nowMs + 100 && end >= nowMs - windowMs) matching.push(chunk);
+    if (end >= nowMs - 4000) {
+      if (retained !== index) chunks[retained] = chunk;
+      retained += 1;
+    }
+  }
+  if (retained !== chunks.length) chunks.length = retained;
+  return matching;
+}
+
 /**
  * Assistant chunks can arrive faster than realtime. Playback end must be
  * cumulative, otherwise echo cleaning stops while queued AI audio is still

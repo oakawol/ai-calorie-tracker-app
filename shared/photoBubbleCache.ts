@@ -76,6 +76,23 @@ export function peekPhotoBubbleUri(
   return shownUris.get(cacheKey(roomId, identity)) ?? null;
 }
 
+// The server acknowledgement can omit either dimension (or report zero).
+// Do not mix a single new dimension with a cached one or replace a real
+// queued-photo shape with the square placeholder on the same identity.
+export function resolvePhotoBubbleDimensions(
+  roomId: string,
+  identity: string,
+  width: number | null | undefined,
+  height: number | null | undefined,
+  remembered: PhotoBubbleSize | null,
+): PhotoBubbleSize | null {
+  if (typeof width === 'number' && typeof height === 'number'
+    && Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+    return { width, height };
+  }
+  return peekPhotoBubbleSize(roomId, identity) ?? remembered;
+}
+
 export function cachedPhotoBubbleSize(
   roomId: string,
   identity: string,

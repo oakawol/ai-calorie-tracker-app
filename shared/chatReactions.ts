@@ -60,17 +60,21 @@ export function albumCaptionFor<T extends AlbumMessageLike>(
 // album still picks its lowest loaded index for display, while the
 // server canonical id on every row keeps the action target stable
 // when the head photo loads later.
+/** Pairwise comparison for the hot display grouping loop, without a
+ * temporary array and iterator for every additional photo. */
+export function preferAlbumCanonicalMessage<T extends AlbumMessageLike>(best: T, message: T): T {
+  const index = message.albumIndex ?? Number.MAX_SAFE_INTEGER;
+  const bestIndex = best.albumIndex ?? Number.MAX_SAFE_INTEGER;
+  return index < bestIndex
+    || (index === bestIndex && (message.createdAt < best.createdAt
+      || (message.createdAt === best.createdAt && message.id < best.id)))
+    ? message : best;
+}
+
 export function albumCanonicalMessage<T extends AlbumMessageLike>(messages: readonly T[]): T | undefined {
   let best: T | undefined;
   for (const message of messages) {
-    if (!best) { best = message; continue; }
-    const index = message.albumIndex ?? Number.MAX_SAFE_INTEGER;
-    const bestIndex = best.albumIndex ?? Number.MAX_SAFE_INTEGER;
-    if (index < bestIndex
-      || (index === bestIndex && (message.createdAt < best.createdAt
-        || (message.createdAt === best.createdAt && message.id < best.id)))) {
-      best = message;
-    }
+    best = best ? preferAlbumCanonicalMessage(best, message) : message;
   }
   return best;
 }

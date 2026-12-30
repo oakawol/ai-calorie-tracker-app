@@ -22,7 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   appendCaption, appendCoachTranscriptEntry, base64ToBytes, bytesToBase64, coachVoiceNativeLoadMessage, isEchoCaption,
   nextAssistantPlaybackWindow, normalizeCaptionSpacing,
-  pcm16Level, shouldLocalBargeIn, subtractEchoReference,
+  collectCoachEchoChunks, pcm16Level, shouldLocalBargeIn, subtractEchoReference,
   loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
   COACH_VOICE_START_FAILED_MESSAGE, cleanCoachVoiceConversation, cleanCoachVoiceMessages, isCoachVoiceState,
   type CoachVoiceAudioMode, type CoachVoiceState,
@@ -884,9 +884,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         if (actualPlayback) {
           const originalLevel = pcm16Level(bytes);
           const windowMs = Platform.OS === 'android' ? 900 : 1800;
-          const referenceChunks = echoReferenceRef.current.filter(chunk =>
-            chunk.startMs <= nowMs + 100 && chunk.endMs >= nowMs - windowMs);
-          echoReferenceRef.current = echoReferenceRef.current.filter(chunk => chunk.endMs >= nowMs - 4000);
+          const referenceChunks = collectCoachEchoChunks(echoReferenceRef.current, nowMs, windowMs);
           let reference = referenceChunks[0]?.bytes;
           if (referenceChunks.length > 1) {
             const referenceBytes = referenceChunks.reduce((sum, chunk) => sum + chunk.bytes.length, 0);

@@ -13,7 +13,6 @@ import Trophy from 'lucide-react-native/icons/trophy';
 import UtensilsCrossed from 'lucide-react-native/icons/utensils-crossed';
 import X from 'lucide-react-native/icons/x';
 import { EMOJI_CATEGORIES, EMOJI_DATA } from '../shared/emojiData';
-import { replaceQuickReaction } from '../src/lib/emojiReactionPrefs';
 import { searchEmojis } from '../src/lib/emojiReactions';
 import { hapticButtonPress, hapticTabSelect } from '../src/utils/haptics';
 import { FeedbackPressable } from './Motion';
@@ -101,7 +100,7 @@ function getCategorySection(): IndexedRows {
 export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSelect, onClose }: {
   quick: string[];
   recent: string[];
-  onQuickChange: (quick: string[]) => void;
+  onQuickChange: (slot: number, emoji: string) => void;
   onSelect: (emoji: string) => void;
   onClose: () => void;
 }) {
@@ -202,7 +201,7 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
     if (customizing) {
       if (selectedSlot == null) return;
       void hapticButtonPress();
-      onQuickChange(replaceQuickReaction(quick, selectedSlot, emoji));
+      onQuickChange(selectedSlot, emoji);
       setSelectedSlot(null);
       return;
     }

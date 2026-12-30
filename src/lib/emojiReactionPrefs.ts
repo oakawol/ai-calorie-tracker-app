@@ -47,21 +47,76 @@ export function parseStoredEmojis(raw: string | null, fallback: string[], exactL
   }
 }
 
-export async function loadReactionPrefs(): Promise<{ quick: string[]; recent: string[] }> {
-  const [quickRaw, recentRaw] = await Promise.all([
-    AsyncStorage.getItem(QUICK_REACTIONS_KEY).catch(() => null),
-    AsyncStorage.getItem(RECENT_REACTIONS_KEY).catch(() => null),
-  ]);
+// Hydrate each tiny preference list once per process. Queue reads and
+// edits against the same list, rather than racing independent read/modify/
+// write jobs from different overlays. Failed native writes must not roll the
+// in-memory list back, and one failed operation must not block later edits.
+function createPreferenceList(key: string, fallback: string[], exactLength?: number) {
+  let current: string[] | null = null;
+  let dirty = false;
+  let tail: Promise<void> = Promise.resolve();
+  function enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const next = tail.then(work);
+    tail = next.then(() => undefined, () => undefined);
+    return next;
+  }
+  async function read(): Promise<string[]> {
+    if (current) return current;
+    try {
+      current = parseStoredEmojis(await AsyncStorage.getItem(key), fallback, exactLength);
+      return current;
+    } catch {
+      // Do not cache a failed read or overwrite an unknown saved preference.
+      return [...fallback];
+    }
+  }
   return {
-    quick: parseStoredEmojis(quickRaw, DEFAULT_QUICK_REACTIONS, 6),
-    recent: parseStoredEmojis(recentRaw, []),
+    load: () => enqueue(async () => [...await read()]),
+    update: (transform: (previous: readonly string[]) => string[]) => enqueue(async () => {
+      const previous = await read();
+      const next = transform(previous);
+      if (current && (next.length !== current.length || next.some((value, i) => value !== current![i]))) {
+        current = next;
+        dirty = true;
+      }
+      if (current && dirty) {
+        try {
+          await AsyncStorage.setItem(key, JSON.stringify(current));
+          dirty = false;
+        } catch {
+          // Retry persistence on the next edit, even if the latest choice
+          // equals the in-memory one. Keep the live choice meanwhile.
+        }
+      }
+      return [...next];
+    }),
   };
 }
 
+const quickPrefs = createPreferenceList(QUICK_REACTIONS_KEY, DEFAULT_QUICK_REACTIONS, 6);
+const recentPrefs = createPreferenceList(RECENT_REACTIONS_KEY, []);
+
+export async function loadReactionPrefs(): Promise<{ quick: string[]; recent: string[] }> {
+  const [quick, recent] = await Promise.all([quickPrefs.load(), recentPrefs.load()]);
+  return { quick, recent };
+}
+
+/** Apply the user's intent to the latest saved lists, not a stale UI copy. */
+export function recordRecentReaction(emoji: string): Promise<string[]> {
+  return recentPrefs.update(previous => addRecentReaction(previous, emoji));
+}
+
+export function customizeQuickReaction(slot: number, emoji: string): Promise<string[]> {
+  return quickPrefs.update(previous => replaceQuickReaction(previous, slot, emoji));
+}
+
+// Kept for existing module consumers. Snapshot updates serialize as well.
 export function saveQuickReactions(quick: readonly string[]): void {
-  void AsyncStorage.setItem(QUICK_REACTIONS_KEY, JSON.stringify(quick)).catch(() => undefined);
+  const snapshot = [...quick];
+  void quickPrefs.update(() => snapshot).catch(() => undefined);
 }
 
 export function saveRecentReactions(recent: readonly string[]): void {
-  void AsyncStorage.setItem(RECENT_REACTIONS_KEY, JSON.stringify(recent)).catch(() => undefined);
+  const snapshot = [...recent];
+  void recentPrefs.update(() => snapshot).catch(() => undefined);
 }

@@ -578,6 +578,35 @@ export function mentionSuggestionRank(
   return 3;
 }
 
+/** Four fixed ranks, stable within each bucket. Keep only five candidates
+ * per rank instead of sorting the whole roster and normalizing names again
+ * on every comparator call. A later exact hit still outranks early prefixes. */
+export function topMentionSuggestions<T extends MentionMemberLike>(
+  members: T[],
+  me: string,
+  query: string,
+  foldedUniqueNames: ReadonlySet<string>,
+): { member: T; name: string }[] {
+  const buckets: { member: T; name: string }[][] = [[], [], [], []];
+  const onlyOneRank = !foldMentionText(query.trim());
+  for (const member of members) {
+    if (member.userId === me || !mentionMemberMatchesQuery(member, query)) continue;
+    const name = mentionSuggestionName(members, member, foldedUniqueNames);
+    if (!name) continue;
+    const bucket = buckets[mentionSuggestionRank(member, name, query)]!;
+    if (bucket.length < 5) bucket.push({ member, name });
+    if (buckets[0]!.length === 5 || (onlyOneRank && buckets[1]!.length === 5)) break;
+  }
+  const result: { member: T; name: string }[] = [];
+  for (const bucket of buckets) {
+    for (const entry of bucket) {
+      result.push(entry);
+      if (result.length === 5) return result;
+    }
+  }
+  return result;
+}
+
 // Picking a suggestion replaces exactly the typed query.
 // Text after the cursor stays. A typed tail with no space
 // in it belongs to the same typed word and goes with the
@@ -1246,6 +1275,26 @@ export function createBoundedComposerFollower() {
       // interrupt it with another snap for the same sent message.
       if (animated) remaining = 0;
       return { offset, animated };
+    },
+  };
+}
+
+// Photo/album appends can report several estimated content heights while
+// virtual cells and upload chrome settle. A single send may issue only
+// bounded, forward corrections; stale geometry must never move it back
+// or repeat a target before native scroll acknowledgement arrives.
+export function createMediaAppendFollower() {
+  let remaining = 3;
+  let lastRequested = -Infinity;
+  return {
+    hasBudget() { return remaining > 0; },
+    take(contentHeight: number, layoutHeight: number, offsetY: number): number | null {
+      if (!remaining) return null;
+      const target = composerFollowEndOffset(contentHeight, layoutHeight, offsetY);
+      if (target === null || target - lastRequested < CHAT_TRULY_AT_END_DISTANCE_PX) return null;
+      lastRequested = target;
+      remaining -= 1;
+      return target;
     },
   };
 }

@@ -22,7 +22,7 @@ import ProfileAvatar from '../ProfileAvatar';
 import PrivateMealPhoto from '../PrivateMealPhoto';
 import { C, s, Page, Card, Heading, Button, Progress } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
-import { formatWaterMl, formatWeightKg, isValidWeightKg } from '../../shared/appSettingsLogic';
+import { formatWaterMl, formatWeightKg, isValidWeightKg, weightHistoryBounds } from '../../shared/appSettingsLogic';
 import { waterTotalMl, weeklyWaterIsFloor } from '../HydrationCard';
 import { FeedbackPressable } from '../Motion';
 import { sha256 } from '../../shared/sha256';
@@ -126,16 +126,27 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
   const completedAvgCalories = completedWeekDays.length
     ? Math.round(completedTotals.calories / completedWeekDays.length)
     : null;
-  const weekWaterLogs = useMemo(
-    () => n.waterLogs.filter((log) => log.date >= days[0]! && log.date <= today),
-    [n.waterLogs, days, today],
-  );
+  const { waterLogs } = n;
+  const { weekWaterLogs, weekWaterByDate } = useMemo(() => {
+    const rows: typeof waterLogs = [];
+    const byDate = new Map<string, typeof waterLogs>();
+    const start = days[0]!;
+    for (const log of waterLogs) {
+      const date = log.date;
+      if (!(date >= start && date <= today)) continue;
+      rows.push(log);
+      const group = byDate.get(date);
+      if (group) group.push(log);
+      else byDate.set(date, [log]);
+    }
+    return { weekWaterLogs: rows, weekWaterByDate: byDate };
+  }, [waterLogs, days, today]);
   const waterByDay = useMemo(() => (
     Object.fromEntries(days.map((date) => [
       date,
-      waterTotalMl(weekWaterLogs, weekLogsByDate.get(date) ?? [], date),
+      waterTotalMl(weekWaterByDate.get(date) ?? [], weekLogsByDate.get(date) ?? [], date),
     ])) as Record<string, number>
-  ), [days, weekLogsByDate, weekWaterLogs]);
+  ), [days, weekLogsByDate, weekWaterByDate]);
   const weekWater = useMemo(
     () => days.reduce((sum, date) => sum + (waterByDay[date] ?? 0), 0),
     [days, waterByDay],
@@ -143,18 +154,7 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
   const weekWaterFloor = useMemo(() => weeklyWaterIsFloor({
     dates: days, today, waterLogs: weekWaterLogs, entriesByDate: weekLogsByDate,
   }), [days, today, weekLogsByDate, weekWaterLogs]);
-  const weightBounds = useMemo(() => {
-    let firstDate: string | undefined, lastDate: string | undefined;
-    let first: number | undefined, last: number | undefined;
-    for (const record of n.weights) {
-      const date = record.date, weight = record.weight;
-      if (!(date <= today) || !isValidWeightKg(weight)) continue;
-      // Match the stable date sort: first record wins earliest ties; last wins latest ties.
-      if (firstDate === undefined || date.localeCompare(firstDate) < 0) { firstDate = date; first = weight; }
-      if (lastDate === undefined || date.localeCompare(lastDate) >= 0) { lastDate = date; last = weight; }
-    }
-    return { first, last };
-  }, [n.weights, today]);
+  const weightBounds = useMemo(() => weightHistoryBounds(n.weights, today), [n.weights, today]);
   const goalWeight = n.profile.targetWeight;
   const latestWeight = weightBounds.last
     ?? (isValidWeightKg(n.profile.weight) ? n.profile.weight : isValidWeightKg(goalWeight) ? goalWeight : 0);
@@ -228,7 +228,7 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
       setStepsNote(`Checking ${HEALTH_PROVIDER_NAME} for weekly steps.`);
     }
     try {
-      const status = await getHealthStatus(owner);
+      const status = await getHealthStatus(owner, { stepsOnly: true });
       if (!isCurrent()) return;
       if (!status.enabled) {
         setStepsByDay({});
@@ -236,7 +236,9 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
         return;
       }
       let failedDays = 0;
-      const summaries = await Promise.all(days.map((date) => readHealthSummary(date, owner, fresh ? { fresh: true } : undefined).catch(() => { failedDays += 1; return null; })));
+      // Initial view only needs steps. Keep the explicit pull-to-refresh
+      // contract of refreshing the complete health summary.
+      const summaries = await Promise.all(days.map((date) => readHealthSummary(date, owner, fresh ? { fresh: true } : { stepsOnly: true }).catch(() => { failedDays += 1; return null; })));
       if (!isCurrent()) return;
       const map: Record<string, number | null> = {};
       days.forEach((date, index) => { map[date] = summaries[index]?.steps ?? null; });
@@ -302,8 +304,8 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
     { label: 'Calories', atLeast: false, ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = loggedGoalsByDay.get(date)?.calories ?? 0; return day?.logged && goal > 0 ? day.macros.calories / goal : null; } },
     { label: 'Protein', atLeast: true, ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = loggedGoalsByDay.get(date)?.protein ?? 0; return day?.logged && goal > 0 ? day.macros.protein / goal : null; } },
     { label: 'Steps', atLeast: true, ratio: (date) => { const goal = n.profile.dailyStepsGoal ?? 8000; return typeof stepsByDay[date] === 'number' && goal > 0 ? stepsByDay[date]! / goal : null; } },
-    { label: 'Water', atLeast: true, ratio: (date) => { const water = waterByDay[date] ?? 0; const known = water > 0 || (date <= today && waterDayIsKnown(weekWaterLogs, weekLogsByDate.get(date) ?? [], date)); return known && waterGoal > 0 ? water / waterGoal : null; } },
-  ], [dayMacrosByDate, loggedGoalsByDay, n.profile.dailyStepsGoal, stepsByDay, today, waterByDay, waterGoal, weekLogsByDate, weekWaterLogs]);
+    { label: 'Water', atLeast: true, ratio: (date) => { const water = waterByDay[date] ?? 0; const known = water > 0 || (date <= today && waterDayIsKnown(weekWaterByDate.get(date) ?? [], weekLogsByDate.get(date) ?? [], date)); return known && waterGoal > 0 ? water / waterGoal : null; } },
+  ], [dayMacrosByDate, loggedGoalsByDay, n.profile.dailyStepsGoal, stepsByDay, today, waterByDay, waterGoal, weekLogsByDate, weekWaterByDate]);
   const heatColor = (ratio: number | null, atLeast: boolean) => {
     const tone = weeklyTrendTone(ratio, atLeast);
     return {

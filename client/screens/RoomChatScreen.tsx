@@ -61,7 +61,7 @@ import {
 import { consumePendingChatRoom, peekPendingChatRoomEntry, registerChatNotifications, setActiveChatRoom, subscribePendingChatRoom } from '../../src/services/chatNotifications';
 import { pendingChatRoomForAccount } from '../../shared/pendingChatRoom';
 import { createPendingReadBatch } from '../../shared/pendingRead';
-import { cachedPhotoBubbleUri, clearPhotoBubbleCache, evictPhotoBubble, evictPhotoBubbleForMessage, evictPhotoBubbleRoom, forgetPhotoBubbleUri, peekPhotoBubbleSize, peekPhotoBubbleUri, photoBubbleIdentity, rememberPhotoBubbleSize, rememberPhotoBubbleUri, bumpPhotoThumbRetry, subscribePhotoThumbRetry } from '../../shared/photoBubbleCache';
+import { cachedPhotoBubbleUri, clearPhotoBubbleCache, evictPhotoBubble, evictPhotoBubbleForMessage, evictPhotoBubbleRoom, forgetPhotoBubbleUri, peekPhotoBubbleSize, peekPhotoBubbleUri, photoBubbleIdentity, resolvePhotoBubbleDimensions, rememberPhotoBubbleSize, rememberPhotoBubbleUri, bumpPhotoThumbRetry, subscribePhotoThumbRetry } from '../../shared/photoBubbleCache';
 import { socialRowPropsEqual } from '../../shared/socialRowMemo';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBehavior, roomChatListBottomPadding } from '../../shared/chatKeyboard';
@@ -72,7 +72,7 @@ import Svg, { Path } from 'react-native-svg';
 import { groupedTextBubbleCorners, showGroupedTextTail } from '../../shared/chatBubbleGeometry';
 import { appendSharedGalleryPhotos, createSharedGalleryWork, nextSharedGalleryCursor, sharedGalleryCount, sharedGalleryJumpAnchor } from '../../shared/sharedPhotoGallery';
 import { buildViewerAlbum, viewerCanNext, viewerCanPrev, viewerControlsToggleAllowed, viewerIndex, viewerNavAllowed } from '../../shared/photoViewer';
-import { albumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum, withViewerReaction, mapChangedReactionRows } from '../../shared/chatReactions';
+import { preferAlbumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum, withViewerReaction, mapChangedReactionRows } from '../../shared/chatReactions';
 import { addVoiceWaveformSample, createVoiceWaveformSummary, liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress, voiceWaveformSummaryBars, type VoiceWaveformSummary } from '../../shared/voiceWaveform';
 import { roomMusicRenderEqual } from '../../shared/roomMusic';
 import { applyVoicePlaybackRate, chatVoiceMode, claimActiveVoiceNote, reconcileVoicePlaybackIntent, getSessionVoicePlaybackRate, releaseActiveVoiceNote, loadVoicePlaybackRateForMessage, nextVoicePlaybackRate, saveVoicePlaybackRateForMessage, setSessionVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
@@ -108,7 +108,7 @@ import { compactLastSeenLabel, headerPresenceStatus, memberPresenceLabel, presen
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
 import { openingPositionAction } from '../../shared/chatOpeningPosition';
 import { roomVideoChatBadgeLabel, roomVideoChatSizeLabel } from '../../shared/roomVideoSave';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, composerFollowEndOffset, createBoundedComposerFollower, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, buildChatDisplayOrder, sortChatViewableByDisplayOrder, filterDeletedChatSearchRows, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, composerFollowEndOffset, createBoundedComposerFollower, createMediaAppendFollower, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionQueryForDraft, topMentionSuggestions, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, buildChatDisplayOrder, sortChatViewableByDisplayOrder, filterDeletedChatSearchRows, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -1668,7 +1668,11 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, o
     size: peekPhotoBubbleSize(roomId, identity),
   }));
   const probedSize = probed.identity === identity ? probed.size : peekPhotoBubbleSize(roomId, identity);
-  const bubbleSize = chatImageBubbleSize(message.width ?? probedSize?.width, message.height ?? probedSize?.height);
+  const actualSize = resolvePhotoBubbleDimensions(roomId, identity, message.width, message.height, probedSize);
+  const actualWidth = actualSize?.width;
+  const actualHeight = actualSize?.height;
+  const needsSizeProbe = !actualSize;
+  const bubbleSize = chatImageBubbleSize(actualWidth, actualHeight);
   const bubbleBox = { width: bubbleSize.width, aspectRatio: bubbleSize.width / bubbleSize.height, maxWidth: '100%' as const, borderRadius: 22, backgroundColor: dm.surfaceStrong };
   useEffect(() => {
     rememberPhotoBubbleSize(roomId, identity, message.width, message.height);
@@ -1679,15 +1683,13 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, o
   const onSizeKnownRef = useRef(onSizeKnown);
   onSizeKnownRef.current = onSizeKnown;
   useEffect(() => {
-    const width = message.width ?? probedSize?.width;
-    const height = message.height ?? probedSize?.height;
-    if (width && height) onSizeKnownRef.current?.({ width, height });
-  }, [message.width, message.height, probedSize]);
+    if (actualWidth && actualHeight) onSizeKnownRef.current?.({ width: actualWidth, height: actualHeight });
+  }, [actualWidth, actualHeight]);
   useEffect(() => {
     // Older photos may have no stored dimensions. Probe the shape
     // once per message and cache it, so a wide screenshot is not
     // forced into a square and a remount never jumps height.
-    if ((message.width && message.height) || probedSize || !uri) return;
+    if (!needsSizeProbe || !uri) return;
     let alive = true;
     Image.getSize(uri, (width, height) => {
       if (!alive || width <= 0 || height <= 0) return;
@@ -1695,7 +1697,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, o
       setProbed({ identity, size: { width, height } });
     }, () => undefined);
     return () => { alive = false; };
-  }, [roomId, identity, message.width, message.height, probedSize, uri]);
+  }, [roomId, identity, needsSizeProbe, uri]);
   useEffect(() => {
     let alive = true;
     const show = (value: string | null, remember = true) => {
@@ -1792,10 +1794,8 @@ function ImageBubbleWithCaption({ roomId, message, own, memberNames, chatFontSiz
     size: peekPhotoBubbleSize(roomId, identity),
   }));
   const knownSize = known.identity === identity ? known.size : peekPhotoBubbleSize(roomId, identity);
-  const captionWidth = chatImageBubbleSize(
-    message.width ?? knownSize?.width,
-    message.height ?? knownSize?.height,
-  ).width;
+  const captionSize = resolvePhotoBubbleDimensions(roomId, identity, message.width, message.height, knownSize);
+  const captionWidth = chatImageBubbleSize(captionSize?.width, captionSize?.height).width;
   return (
     <View>
       <ImageBubble
@@ -3188,7 +3188,7 @@ export default function RoomChatScreen() {
   }, []);
   const [fullImageReplySending, setFullImageReplySending] = useState(false);
   const [fullImageReplySent, setFullImageReplySent] = useState(false);
-  const fullImageSaveMessageRef = useRef<{ pending: boolean } | null>(null);
+  const fullImageSaveMessageRef = useRef<{ pending: boolean; controller: AbortController } | null>(null);
   const fullImageScale = useStableAnimatedValue(1);
   const fullImageTranslateX = useStableAnimatedValue(0);
   const fullImageTranslateY = useStableAnimatedValue(0);
@@ -3402,6 +3402,7 @@ export default function RoomChatScreen() {
     if (viewer?.message.id === messageId) {
       clearSharedGallery();
       fullImageRequestRef.current += 1;
+      fullImageSaveMessageRef.current?.controller.abort();
       fullImageSaveMessageRef.current = null;
       setFullImage(null);
       setFullImageReply('');
@@ -3537,6 +3538,23 @@ export default function RoomChatScreen() {
     androidComposerFollower.cancel();
     if (composerFollowFrameRef.current !== null) cancelAnimationFrame(composerFollowFrameRef.current);
   }, [androidComposerFollower]);
+  const mediaAppendFollowRef = useRef<{ roomId: string; token: number; intent: number; follower: ReturnType<typeof createMediaAppendFollower> } | null>(null);
+  const mediaAppendFrameRef = useRef<number | null>(null);
+  const mediaAppendExpiryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [mediaAppendFollowRoom, setMediaAppendFollowRoom] = useState<string | null>(null);
+  const cancelMediaAppendFollow = useCallback(() => {
+    mediaAppendFollowRef.current = null;
+    if (mediaAppendFrameRef.current !== null) cancelAnimationFrame(mediaAppendFrameRef.current);
+    mediaAppendFrameRef.current = null;
+    if (mediaAppendExpiryRef.current !== null) clearTimeout(mediaAppendExpiryRef.current);
+    mediaAppendExpiryRef.current = null;
+    setMediaAppendFollowRoom(null);
+  }, []);
+  useEffect(() => () => {
+    mediaAppendFollowRef.current = null;
+    if (mediaAppendFrameRef.current !== null) cancelAnimationFrame(mediaAppendFrameRef.current);
+    if (mediaAppendExpiryRef.current !== null) clearTimeout(mediaAppendExpiryRef.current);
+  }, []);
   const viewedIdsRef = useRef<Set<string>>(new Set());
   const lastMarkedReadRef = useRef(0);
   const lastMarkedReadSeqRef = useRef<number | undefined>(undefined);
@@ -3909,6 +3927,10 @@ export default function RoomChatScreen() {
   const screenFocused = useIsFocused();
   const screenFocusedRef = useRef(screenFocused);
   screenFocusedRef.current = screenFocused;
+  useEffect(() => {
+    if (!screenFocused) fullImageSaveMessageRef.current?.controller.abort();
+    return () => { fullImageSaveMessageRef.current?.controller.abort(); };
+  }, [screenFocused]);
   useLayoutEffect(() => {
     if (!screenFocused && (recordingRef.current || voiceStartingRef.current !== null) && !voicePreviewRef.current) cancelVoiceSession();
   }, [cancelVoiceSession, screenFocused]);
@@ -4073,6 +4095,7 @@ export default function RoomChatScreen() {
   const chatDraggingRef = useRef(false);
   const resetChatViewport = useCallback(() => {
     cancelComposerFollow();
+    cancelMediaAppendFollow();
     if (replyFocusTimerRef.current) clearTimeout(replyFocusTimerRef.current);
     replyFocusTimerRef.current = null;
     cameraContextRef.current = null;
@@ -4082,7 +4105,7 @@ export default function RoomChatScreen() {
     chatScrollResumeRef.current = null;
     chatDraggingRef.current = false;
     setChatScrolling(false);
-  }, [cancelComposerFollow]);
+  }, [cancelComposerFollow, cancelMediaAppendFollow]);
   useEffect(() => () => {
     if (replyFocusTimerRef.current) clearTimeout(replyFocusTimerRef.current);
     replyFocusTimerRef.current = null;
@@ -4202,6 +4225,7 @@ export default function RoomChatScreen() {
     setToastText('');
     setToastAction(null);
     fullImageRequestRef.current += 1;
+    fullImageSaveMessageRef.current?.controller.abort();
     fullImageSaveMessageRef.current = null;
     setFullImageReplySending(false);
     setFullImageSaveState('idle');
@@ -4729,6 +4753,7 @@ export default function RoomChatScreen() {
     // them open let a reply or save target the new room with the old
     // room photo, and a notification tap could switch rooms under them.
     fullImageRequestRef.current += 1;
+    fullImageSaveMessageRef.current?.controller.abort();
     fullImageSaveMessageRef.current = null;
     setFullImageReplySending(false);
     setFullImageSaveState('idle');
@@ -5068,6 +5093,7 @@ export default function RoomChatScreen() {
       setFullImageReply('');
       setFullImageReplySending(false);
       setFullImageReplySent(false);
+      fullImageSaveMessageRef.current?.controller.abort();
       fullImageSaveMessageRef.current = null;
       setFullImageSaveState('idle');
       setFullImageSaveError('');
@@ -6078,7 +6104,31 @@ export default function RoomChatScreen() {
     });
   }, [messages, activeRoomId, handleDeletedMessage]);
 
+  // A photo send owns only its own measured layout settling window.
+  // Never let native anchor maintenance, composer following and delayed
+  // media timers all move the same list. A finger/jump/room switch wins.
+  const followMediaAppendViewport = useCallback(() => {
+    const owner = mediaAppendFollowRef.current;
+    if (!owner) return false;
+    const current = () => mediaAppendFollowRef.current === owner
+      && activeRoomRef.current === owner.roomId && openRoomTokenRef.current === owner.token
+      && revealedOpeningRef.current === owner.token && manualJumpRequestRef.current === owner.intent
+      && !chatDraggingRef.current && !showRoomSearchRef.current && !chatCoveredRef.current
+      && !galleryJumpRef.current?.ready && AppState.currentState === 'active';
+    if (!current()) { cancelMediaAppendFollow(); return false; }
+    if (!owner.follower.hasBudget() || mediaAppendFrameRef.current !== null) return true;
+    mediaAppendFrameRef.current = requestAnimationFrame(() => {
+      mediaAppendFrameRef.current = null;
+      if (!current()) { if (mediaAppendFollowRef.current === owner) cancelMediaAppendFollow(); return; }
+      if (heavyCappedRef.current) return;
+      const target = owner.follower.take(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current);
+      if (target !== null) listRef.current?.scrollToOffset({ offset: target, animated: false });
+    });
+    return true;
+  }, [cancelMediaAppendFollow]);
+
   const followComposerViewport = useCallback(() => {
+    if (followMediaAppendViewport()) return true;
     const roomId = composerFollowRoomRef.current;
     if (!roomId || activeRoomRef.current !== roomId || chatDraggingRef.current || heavyCappedRef.current || showRoomSearchRef.current || chatCoveredRef.current || AppState.currentState !== 'active') return false;
     // Opening already owns positioning until it reveals. Never start a
@@ -6117,7 +6167,7 @@ export default function RoomChatScreen() {
       });
     }
     return true;
-  }, [androidComposerFollower, reducedMotion]);
+  }, [androidComposerFollower, reducedMotion, followMediaAppendViewport]);
 
   // The short-text Android glide spends its entire follow budget.
   // If typing expands afterwards, rearm exactly once when the
@@ -6134,7 +6184,7 @@ export default function RoomChatScreen() {
       && openRoomTokenRef.current === token && revealedOpeningRef.current === token
       && manualJumpRequestRef.current === intent && !chatDraggingRef.current
       && !chatCoveredRef.current && !heavyCappedRef.current && !showRoomSearchRef.current
-      && AppState.currentState === 'active';
+      && !mediaAppendFollowRef.current && AppState.currentState === 'active';
     // When the composer is not following, only the true end opts
     // into a final correction, never a reader in the near-end band.
     if (!current() || (focused
@@ -6168,6 +6218,7 @@ export default function RoomChatScreen() {
 
   const scrollChatToEndIfNeeded = useCallback((animated: boolean, distanceBefore: number) => {
     if (galleryJumpRef.current?.ready) return;
+    if (followMediaAppendViewport()) return;
     if (followComposerViewport()) {
       // Actual viewability, not a scheduled snap, determines read receipts.
       trulyAtEndRef.current = !heavyCappedRef.current && listLayoutHeightRef.current > 0
@@ -6195,7 +6246,7 @@ export default function RoomChatScreen() {
       dragging: chatDraggingRef.current,
     })) return;
     listRef.current?.scrollToOffset({ offset: Math.max(0, contentHeight - layoutHeight), animated });
-  }, [followComposerViewport]);
+  }, [followComposerViewport, followMediaAppendViewport]);
 
   // The native list may measure virtual rows in several passes. Keep
   // those intermediate offsets behind a skeleton, then reveal from
@@ -6302,19 +6353,74 @@ export default function RoomChatScreen() {
     if (openingHidden && showRoomSearch) revealOpeningPosition(renderedOpeningToken);
   }, [openingHidden, showRoomSearch, renderedOpeningToken, revealOpeningPosition]);
 
+  // Media appends acquire positioning before native layout. Leave ordinary
+  // text/voice/document following in its original passive effect below.
+  useLayoutEffect(() => {
+    const previous = prevFollowMessagesRef.current;
+    const last = messages[messages.length - 1];
+    if (!activeRoomId || !last || last.userId !== meRef.current
+      || (last.kind !== 'image' && last.kind !== 'video')
+      || previous.roomId !== activeRoomId || !chatListReady || openingHidden
+      || galleryJumpRef.current?.ready || !shouldFollowAppendedMessage(
+        previous.messages, messages, meRef.current,
+        trulyAtEndRef.current || composerFollowRoomRef.current === activeRoomId, chatDraggingRef.current,
+      )) return;
+    // A queued image already present in history is not another send,
+    // even when the server confirmation changes its ordering.
+    const known = previous.messages.some(item => item.userId === last.userId
+      && (last.clientMessageId ? item.clientMessageId === last.clientMessageId : item.id === last.id));
+    if (known) return;
+    if (heavyCappedRef.current) {
+      setHeavyAnchorKey(null);
+      setHeavyDisplayLimit(25);
+      atBottomRef.current = true;
+      trulyAtEndRef.current = false;
+      setChatAtBottom(true);
+    }
+    cancelMediaAppendFollow();
+    if (composerFollowFrameRef.current !== null) cancelAnimationFrame(composerFollowFrameRef.current);
+    composerFollowFrameRef.current = null;
+    androidComposerFollower.cancel();
+    const owner = { roomId: activeRoomId, token: openRoomTokenRef.current,
+      intent: manualJumpRequestRef.current, follower: createMediaAppendFollower() };
+    mediaAppendFollowRef.current = owner;
+    setMediaAppendFollowRoom(activeRoomId);
+    // Timeout releases ownership only. It never issues a scroll.
+    mediaAppendExpiryRef.current = setTimeout(() => {
+      if (mediaAppendFollowRef.current !== owner) return;
+      cancelMediaAppendFollow();
+      if (activeRoomRef.current !== owner.roomId || openRoomTokenRef.current !== owner.token
+        || manualJumpRequestRef.current !== owner.intent || chatDraggingRef.current
+        || chatCoveredRef.current || AppState.currentState !== 'active') return;
+      const distance = chatDistanceFromEnd(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current);
+      const atBottom = !heavyCappedRef.current && listLayoutHeightRef.current > 0 && distance < CHAT_AT_BOTTOM_DISTANCE_PX;
+      const wasAtBottom = atBottomRef.current;
+      atBottomRef.current = atBottom;
+      trulyAtEndRef.current = atBottom && distance < CHAT_TRULY_AT_END_DISTANCE_PX;
+      setChatAtBottom(atBottom);
+      if (!wasAtBottom && atBottom) {
+        heavyLatchAnchorRef.current = null;
+        setHeavyAnchorKey(null);
+        setHeavyDisplayLimit(25);
+      }
+    }, 700);
+    followMediaAppendViewport();
+  }, [messages, activeRoomId, chatListReady, openingHidden, androidComposerFollower, cancelMediaAppendFollow, followMediaAppendViewport]);
+
   // New messages follow only when already at the bottom or
   // sent by me. My own queued message confirming under the
   // same client id is not a new send and never yanks the list
   // to the bottom after I scrolled up waiting for the upload.
   useEffect(() => {
     const previous = prevFollowMessagesRef.current;
+    prevFollowMessagesRef.current = { roomId: activeRoomId, messages };
+    const last = messages[messages.length - 1];
+    if (last?.userId === meRef.current && (last.kind === 'image' || last.kind === 'video')) return;
     const follow = previous.roomId === activeRoomId
       && shouldFollowAppendedMessage(
         previous.messages, messages, meRef.current,
         trulyAtEndRef.current || composerFollowRoomRef.current === activeRoomId, chatDraggingRef.current,
       );
-    prevFollowMessagesRef.current = { roomId: activeRoomId, messages };
-    const last = messages[messages.length - 1];
     if (!follow || !activeRoomId || !chatListReady || openingHidden || galleryJumpRef.current?.ready) return;
     if (trulyAtEndRef.current || composerFollowRoomRef.current === activeRoomId || last?.userId === meRef.current) {
       if (last?.userId === meRef.current && heavyCappedRef.current) {
@@ -6329,6 +6435,7 @@ export default function RoomChatScreen() {
       }
       const ownLast = last?.userId === meRef.current;
       const ownMedia = ownLast && !!last && last.kind !== 'text';
+      if (mediaAppendFollowRef.current) cancelMediaAppendFollow();
       // Composer and list geometry settle together. Never schedule a second
       // animation 80ms later for the same text send/arrival.
       if (Platform.OS === 'android' && composerFollowRoomRef.current === activeRoomId) {
@@ -6344,17 +6451,16 @@ export default function RoomChatScreen() {
         if (activeRoomRef.current !== activeRoomId || openRoomTokenRef.current !== followToken || revealedOpeningRef.current !== followToken
           || manualJumpRequestRef.current !== followIntent || chatCoveredRef.current || AppState.currentState !== 'active' || chatDraggingRef.current) return;
         if (!ownLast && !trulyAtEndRef.current && composerFollowRoomRef.current !== activeRoomId) return;
+        if (followMediaAppendViewport()) return;
         if (Platform.OS === 'android' && followComposerViewport()) return;
         if (!ownMedia && followComposerViewport()) return;
-        // A tall photo or video row may not be measured yet.
-        // Animated scroll into that unmeasured area showed a
-        // blank chat on Android. Land directly, then settle
-        // once more after the row has its real height.
+        // Nonvisual attachments keep their existing direct settling.
+        // Photos and videos are owned by the measured path above.
         listRef.current?.scrollToOffset({ offset: Math.max(0, listContentHeightRef.current - listLayoutHeightRef.current), animated: !ownMedia });
       }, delay));
       return () => timers.forEach(clearTimeout);
     }
-  }, [messages, activeRoomId, chatListReady, openingHidden, followComposerViewport, androidComposerFollower]);
+  }, [messages, activeRoomId, chatListReady, openingHidden, followComposerViewport, androidComposerFollower, cancelMediaAppendFollow, followMediaAppendViewport]);
 
   const applyViewedChange = useCallback((roomId: string, messagesOverride?: RoomMessage[]) => {
     // A socket arrival seen at the bottom is not in messagesRef
@@ -8873,6 +8979,7 @@ export default function RoomChatScreen() {
   };
 
   const resetFullImageSave = (message?: RoomMessage) => {
+    fullImageSaveMessageRef.current?.controller.abort();
     fullImageSaveMessageRef.current = null;
     setFullImageSaveState('idle');
     setFullImageSaveError('');
@@ -9505,7 +9612,7 @@ export default function RoomChatScreen() {
     if (!message || activeRoomRef.current !== roomId || fullImageRef.current?.message.id !== message.id) return;
     // A decoder retry changes fullImageRequestRef without changing the
     // displayed photo. The save owns its separate operation identity.
-    const token = { pending: true };
+    const token = { pending: true, controller: new AbortController() };
     fullImageSaveMessageRef.current = token;
     const ownsSave = () => fullImageSaveMessageRef.current === token && isCapturedAccountCurrent(captured)
       && activeRoomRef.current === roomId && fullImageRef.current?.message.id === message.id
@@ -9526,7 +9633,7 @@ export default function RoomChatScreen() {
         const percentChanged = Math.round(current.fraction * 100) !== Math.round(next.fraction * 100);
         return percentChanged || next.fraction >= 1 ? next : current;
       });
-    }, currentViewer).then(result => {
+    }, currentViewer, token.controller.signal).then(result => {
       token.pending = false;
       if (!ownsSave()) return;
       if (!screenFocusedRef.current) { setFullImageSaveState('idle'); return; }
@@ -9750,17 +9857,11 @@ export default function RoomChatScreen() {
     () => Object.fromEntries((activeRoom?.members ?? []).map(member => [member.userId, memberDisplayName(member)])),
     [activeRoom?.members],
   );
-  const mentionSuggestions = useMemo(() => mentionQuery === null || !activeRoom
+  const mentionMembers = activeRoom?.members;
+  const mentionSuggestions = useMemo(() => mentionQuery === null || !mentionMembers
     ? []
-    : activeRoom.members
-      .filter(member => member.userId !== me
-        && mentionMemberMatchesQuery(member, mentionQuery))
-      .map((member, index) => ({ member, index, name: mentionSuggestionName(activeRoom.members, member, foldedUniqueMentionNames) }))
-      .filter((entry): entry is { member: typeof entry.member; index: number; name: string } => Boolean(entry.name))
-      .sort((a, b) => mentionSuggestionRank(a.member, a.name, mentionQuery)
-        - mentionSuggestionRank(b.member, b.name, mentionQuery)
-        || a.index - b.index)
-      .slice(0, 5), [activeRoom, foldedUniqueMentionNames, me, mentionQuery]);
+    : topMentionSuggestions(mentionMembers, me, mentionQuery, foldedUniqueMentionNames),
+    [mentionMembers, foldedUniqueMentionNames, me, mentionQuery]);
   const openFullImageRef = useRef(openFullImage);
   openFullImageRef.current = openFullImage;
   const openFullVideoRef = useRef(openFullVideo);
@@ -9799,7 +9900,9 @@ export default function RoomChatScreen() {
           // Canonical album message is the lowest album index, not
           // the last photo grouped. Swipe, reactions, pin and time
           // all target that one message.
-          existing.message = mediaBatch ? ([existing.message, message].sort(compareMediaBatchOrder)[0] ?? message) : albumCanonicalMessage([existing.message, message]) ?? message;
+          existing.message = mediaBatch
+            ? (compareMediaBatchOrder(message, existing.message) < 0 ? message : existing.message)
+            : preferAlbumCanonicalMessage(existing.message, message);
         } else {
           const item = { kind: 'album', key: chatDisplayKeyForMessage(message), message, messages: [message] } as Extract<ChatDisplayItem, { kind: 'album' }>;
           albumItems.set(identity, item);
@@ -10473,7 +10576,10 @@ export default function RoomChatScreen() {
     // onContentSizeChange own the geometry; native scroll only reports
     // observed offset/read visibility and cannot drive another scroll.
     const composerFollowing = composerFollowRoomRef.current === activeRoomId;
-    if (!composerFollowing || revealedOpeningRef.current !== renderedOpeningToken) {
+    const mediaOwner = mediaAppendFollowRef.current;
+    const mediaFollowing = !!mediaOwner && mediaOwner.roomId === activeRoomId
+      && mediaOwner.token === renderedOpeningToken && mediaOwner.intent === manualJumpRequestRef.current;
+    if ((!composerFollowing && !mediaFollowing) || revealedOpeningRef.current !== renderedOpeningToken) {
       listContentHeightRef.current = contentSize.height;
       listLayoutHeightRef.current = layoutMeasurement.height;
     }
@@ -10483,6 +10589,13 @@ export default function RoomChatScreen() {
     }
     messageScrollRef.current(event);
     if (!positionedKeyRef.current || galleryJumpRef.current?.ready) return;
+    // Intermediate native echoes during an append are not a reader
+    // leaving the end. Do not cut/re-anchor the heavy history window.
+    if (mediaFollowing) {
+      trulyAtEndRef.current = !heavyCappedRef.current && listLayoutHeightRef.current > 0
+        && chatDistanceFromEnd(listContentHeightRef.current, listLayoutHeightRef.current, contentOffset.y) < CHAT_TRULY_AT_END_DISTANCE_PX;
+      return;
+    }
     const wasAtBottom = atBottomRef.current;
     atBottomRef.current = !heavyCappedRef.current
       && chatDistanceFromEnd(
@@ -11526,6 +11639,7 @@ export default function RoomChatScreen() {
           revealOpeningPosition(renderedOpeningToken);
           manualJumpRequestRef.current += 1;
           cancelComposerFollow();
+          cancelMediaAppendFollow();
           chatDraggingRef.current = true;
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
           setChatScrolling(true);
@@ -11573,7 +11687,7 @@ export default function RoomChatScreen() {
         windowSize={Platform.OS === 'android' ? 5 : 7}
         // Do not let native history anchoring fight a measured bottom scroll.
         // The anchor is restored on blur, keyboard dismissal, drag or room exit.
-        maintainVisibleContentPosition={composerFollowRoom === activeRoomId || openingHidden || galleryJumpBusy
+        maintainVisibleContentPosition={composerFollowRoom === activeRoomId || mediaAppendFollowRoom === activeRoomId || openingHidden || galleryJumpBusy
           ? undefined : { minIndexForVisible: 0 }}
         onContentSizeChange={(_width, height) => {
           if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current) return;

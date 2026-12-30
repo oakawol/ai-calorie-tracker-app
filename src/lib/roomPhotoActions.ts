@@ -44,9 +44,10 @@ export async function saveRoomPhotoWithProgress(
   message: RoomMessage,
   onProgress: (next: RoomPhotoSaveProgress) => void,
   viewerCurrent: () => boolean = () => true,
+  signal?: AbortSignal,
 ): Promise<RoomPhotoSaveResult> {
   const ownerCurrent = captureChatMediaSession();
-  const isCurrent = () => viewerCurrent() && ownerCurrent();
+  const isCurrent = () => !signal?.aborted && viewerCurrent() && ownerCurrent();
   if (!isCurrent()) return 'cancelled';
   const expectedBytes = message.originalBytes || message.bytes || 0;
   onProgress(progress(0, expectedBytes));
@@ -119,23 +120,35 @@ export async function saveRoomPhotoWithProgress(
       const nativeJob = download.downloadAsync();
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const stopDownload = () => {
+        reportProgress = false;
+        try { void download.cancelAsync().catch(() => undefined); } catch { /* native task may have stopped */ }
+      };
+      let onCancel: (() => void) | undefined;
       void nativeJob.then(() => { settled = true; }, () => { settled = true; });
       const result = await Promise.race([
         nativeJob,
+        new Promise<null>(resolve => {
+          onCancel = () => {
+            stopDownload();
+            resolve(null);
+          };
+          if (signal?.aborted) onCancel();
+          else signal?.addEventListener('abort', onCancel, { once: true });
+        }),
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
-            reportProgress = false;
-            try { void download.cancelAsync().catch(() => undefined); } catch { /* native task may have stopped */ }
+            stopDownload();
             reject(new Error('Photo download timed out. Please try again.'));
           }, 600000);
         }),
       ]).finally(() => {
         reportProgress = false;
         if (timer) clearTimeout(timer);
+        if (onCancel) signal?.removeEventListener('abort', onCancel);
         if (!settled) {
-          // Native cancellation can finish long after the UI has
-          // offered Retry. Remove only this attempt's partial file
-          // again when that old task really settles.
+          // Native cancellation can finish long after the viewer closes.
+          // Remove only this attempt's private file after settlement too.
           const cleanup = async () => { try { await fileSystem.deleteAsync(ownedUri, { idempotent: true }); } catch { /* cleanup only */ } };
           void nativeJob.then(cleanup, cleanup);
         }

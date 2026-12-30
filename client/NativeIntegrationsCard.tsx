@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, Text, useWindowDimensions, View } from 'react-native';
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
@@ -54,8 +54,19 @@ function InnerCard({ children }: { children: React.ReactNode }) {
 }
 
 export default function NativeIntegrationsCard({ embedded = false }: { embedded?: boolean }) {
+  const { user } = useNutritionPick(['user']);
+  // Reset health/reminder status before the next account is painted. A
+  // remount also retires pending native actions from an earlier visit.
+  return <NativeIntegrationsBody key={JSON.stringify(user?.id ?? null)} account={user?.id} embedded={embedded} />;
+}
+
+function NativeIntegrationsBody({ embedded, account }: { embedded: boolean; account?: string }) {
   const n = useNutritionPick(['appSettings', 'healthSyncMessage', 'profile', 'syncHealth', 'updateAppSettings', 'user']);
-  const account = n.user?.id;
+  const live = useRef(false);
+  useLayoutEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
   const { width } = useWindowDimensions();
   const compact = width < 380;
   const [reminders, setReminders] = useState<ReminderSettings | null>(null);
@@ -66,8 +77,8 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
 
   const busyRef = useRef<{ owner: string | undefined; token: number } | null>(null);
   const busyTokenRef = useRef(0);
-  const accountRef = useRef(account);
-  accountRef.current = account;
+  const accountRef = useRef(n.user?.id);
+  accountRef.current = n.user?.id;
   // A permission dialog can foreground the app while its action is still
   // settling. Let the newest observation win, not the last promise to finish.
   const healthRead = useRef(0);
@@ -75,25 +86,27 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
   const lastHealthResult = useRef(0);
   const lastStepsResult = useRef(0);
   const refreshBackgroundSteps = useCallback(async (targetAccount: typeof account) => {
+    if (!live.current) return;
     const read = ++stepsRead.current;
     try {
       const next = await getBackgroundStepsStatus(targetAccount);
-      if (read > lastStepsResult.current && accountRef.current === targetAccount) {
+      if (live.current && read > lastStepsResult.current && accountRef.current === targetAccount) {
         lastStepsResult.current = read;
         setBackgroundSteps(next);
       }
     } catch { /* Keep the last known state until a successful refresh. */ }
   }, []);
   const refreshHealth = useCallback(async (targetAccount: typeof account, reportError = false) => {
+    if (!live.current) return;
     const read = ++healthRead.current;
     try {
       const next = await getHealthStatus(targetAccount);
-      if (read > lastHealthResult.current && accountRef.current === targetAccount) {
+      if (live.current && read > lastHealthResult.current && accountRef.current === targetAccount) {
         lastHealthResult.current = read;
         setHealth(next);
       }
     } catch (e) {
-      if (reportError && read === healthRead.current && accountRef.current === targetAccount) {
+      if (live.current && reportError && read === healthRead.current && accountRef.current === targetAccount) {
         setMessage(e instanceof Error ? e.message : 'Please try again.');
       }
     }
@@ -131,7 +144,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
     let active = true;
     void getReminderSettings(account, { wakingTime, sleepingTime, reminderFrequency })
       .then(r => {
-        if (!active || accountRef.current !== account) return;
+        if (!active || !live.current || accountRef.current !== account) return;
         setReminders(r);
         if (automaticReminders !== r.enabled) void n.updateAppSettings({ automaticReminders: r.enabled }).catch(() => undefined);
       })
@@ -143,11 +156,11 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
 
   async function act(fn: (isCurrent: () => boolean) => Promise<void>) {
     const owner = account;
-    if (busyRef.current && busyRef.current.owner === owner) return;
+    if (!live.current || (busyRef.current && busyRef.current.owner === owner)) return;
     const token = busyTokenRef.current + 1;
     busyTokenRef.current = token;
     busyRef.current = { owner, token };
-    const isCurrent = () => accountRef.current === owner && busyRef.current?.token === token;
+    const isCurrent = () => live.current && accountRef.current === owner && busyRef.current?.token === token;
     setBusy(true);
     setMessage('');
     try {
@@ -156,7 +169,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
       if (isCurrent()) setMessage(e instanceof Error ? e.message : 'Please try again.');
     } finally {
       if (busyRef.current?.token === token) busyRef.current = null;
-      if (accountRef.current === owner && busyRef.current === null) setBusy(false);
+      if (live.current && accountRef.current === owner && busyRef.current === null) setBusy(false);
     }
   }
 
@@ -167,13 +180,13 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
   const move = (index: number, direction: -1 | 1) => {
     const next = [...priority];
     const target = index + direction;
-    if (target < 0 || target >= next.length) return;
+    if (!live.current || target < 0 || target >= next.length) return;
     const [item] = next.splice(index, 1);
     next.splice(target, 0, item!);
     void hapticTabSelect();
     const owner = account;
     void n.updateAppSettings({ healthSourcePriority: next })
-      .then(() => { if (accountRef.current === owner) return n.syncHealth(); return undefined; })
+      .then(() => { if (live.current && accountRef.current === owner) return n.syncHealth(); return undefined; })
       .catch(() => undefined);
   };
 
@@ -361,7 +374,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
           </View>
           );
         })}
-        <FeedbackPressable accessibilityLabel="Reset health source priority" disabled={defaultPrioritySaved} onPress={() => { if (defaultPrioritySaved) return; void hapticTabSelect(); const owner = account; void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }).then(() => { if (accountRef.current === owner) return n.syncHealth(); return undefined; }).catch(() => undefined); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, opacity: defaultPrioritySaved ? 0.45 : 1 }}>
+        <FeedbackPressable accessibilityLabel="Reset health source priority" disabled={defaultPrioritySaved} onPress={() => { if (!live.current || defaultPrioritySaved) return; void hapticTabSelect(); const owner = account; void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }).then(() => { if (live.current && accountRef.current === owner) return n.syncHealth(); return undefined; }).catch(() => undefined); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, opacity: defaultPrioritySaved ? 0.45 : 1 }}>
           <RotateCcw color={C.blue} size={16} />
           <Text style={{ color: C.blue, fontWeight: '800' }}>Reset priority order</Text>
         </FeedbackPressable>

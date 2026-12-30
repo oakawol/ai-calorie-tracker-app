@@ -22,12 +22,12 @@ import { hapticButtonPress, hapticRingTick, hapticStrongSelection, hapticTabSele
 import GuardedBlurView from './GuardedBlurView';
 import { EnterMotion, FeedbackPressable } from './Motion';
 import ReactionBurstOverlay from './ReactionBurstOverlay';
-import { addRecentReaction, DEFAULT_QUICK_REACTIONS, loadReactionPrefs, replaceQuickReaction, saveQuickReactions, saveRecentReactions } from '../src/lib/emojiReactionPrefs';
+import { addRecentReaction, DEFAULT_QUICK_REACTIONS, loadReactionPrefs, replaceQuickReaction, customizeQuickReaction, recordRecentReaction } from '../src/lib/emojiReactionPrefs';
 
 type EmojiPickerComponent = React.ComponentType<{
   quick: string[];
   recent: string[];
-  onQuickChange: (quick: string[]) => void;
+  onQuickChange: (slot: number, emoji: string) => void;
   onSelect: (emoji: string) => void;
   onClose: () => void;
 }>;
@@ -182,14 +182,12 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
     interaction.current.dismissed = true;
     onClose();
   };
-  // Changes made before the stored prefs finish loading must win over the
-  // load, otherwise a fast reaction overwrites the saved recent list with
-  // a single emoji and a fast customize is silently reverted.
-  const quickDirtyRef = useRef(false);
-  const recentDirtyRef = useRef(false);
-  const prefsLoadedRef = useRef(false);
-  const recentRef = useRef<string[]>([]);
-  recentRef.current = recentReactions;
+  // A read from a closed overlay cannot overwrite the next opening.
+  // Per-list revisions also keep a slow disk result from reverting a
+  // more recent optimistic customization in this same presentation.
+  const prefsEpochRef = useRef(0);
+  const quickRevisionRef = useRef(0);
+  const recentRevisionRef = useRef(0);
   const visible = !!message && !message.deleted && !(reactionsOnly && message.queued);
 
   useEffect(() => {
@@ -207,18 +205,16 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
 
   useEffect(() => {
     if (!visible) return;
-    quickDirtyRef.current = false;
-    recentDirtyRef.current = false;
-    prefsLoadedRef.current = false;
-    let alive = true;
+    const epoch = ++prefsEpochRef.current;
+    const quickRevision = quickRevisionRef.current;
+    const recentRevision = recentRevisionRef.current;
     void loadReactionPrefs().then(prefs => {
-      if (!alive) return;
-      prefsLoadedRef.current = true;
-      if (!quickDirtyRef.current) setQuickReactions(prefs.quick);
-      if (!recentDirtyRef.current) setRecentReactions(prefs.recent);
-    });
-    return () => { alive = false; };
-  }, [visible]);
+      if (prefsEpochRef.current !== epoch) return;
+      if (quickRevisionRef.current === quickRevision) setQuickReactions(prefs.quick);
+      if (recentRevisionRef.current === recentRevision) setRecentReactions(prefs.recent);
+    }).catch(() => undefined);
+    return () => { prefsEpochRef.current += 1; };
+  }, [visible, message?.id]);
 
   useEffect(() => {
     if (!pickerOpen) return undefined;
@@ -238,39 +234,26 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   }, [pickerOpen]);
 
   const handleReact = (emoji: string, options?: { burst?: boolean }) => {
-    recentDirtyRef.current = true;
+    const epoch = prefsEpochRef.current;
+    const revision = ++recentRevisionRef.current;
     setRecentReactions(current => addRecentReaction(current, emoji));
-    if (prefsLoadedRef.current) {
-      saveRecentReactions(addRecentReaction(recentRef.current, emoji));
-    } else {
-      // Prefs have not loaded, so the in memory recent list may be empty.
-      // Merge into the stored list instead of overwriting its history.
-      void loadReactionPrefs()
-        .then(prefs => saveRecentReactions(addRecentReaction(prefs.recent, emoji)))
-        .catch(() => undefined);
-    }
+    // The preference queue appends to the latest hydrated history even if
+    // several overlays reacted before any of their initial reads finished.
+    void recordRecentReaction(emoji).then(next => {
+      if (prefsEpochRef.current === epoch && recentRevisionRef.current === revision) setRecentReactions(next);
+    }).catch(() => undefined);
     onReact(emoji, options);
   };
 
-  const handleQuickChange = (next: string[]) => {
-    const previous = quickReactions;
-    quickDirtyRef.current = true;
-    setQuickReactions(next);
-    if (prefsLoadedRef.current) {
-      saveQuickReactions(next);
-      return;
-    }
-    // Customized before prefs loaded: apply only the changed slots onto
-    // the stored quick row so other customized slots are not reset.
-    void loadReactionPrefs()
-      .then(prefs => {
-        let merged = prefs.quick;
-        next.forEach((emoji, slot) => {
-          if (previous[slot] !== emoji) merged = replaceQuickReaction(merged, slot, emoji);
-        });
-        saveQuickReactions(merged);
-      })
-      .catch(() => undefined);
+  const handleQuickChange = (slot: number, emoji: string) => {
+    const epoch = prefsEpochRef.current;
+    const revision = ++quickRevisionRef.current;
+    setQuickReactions(current => replaceQuickReaction(current, slot, emoji));
+    // The picker supplies the actual selected slot. Swaps in a default
+    // row before hydration must not overwrite unrelated saved slots.
+    void customizeQuickReaction(slot, emoji).then(next => {
+      if (prefsEpochRef.current === epoch && quickRevisionRef.current === revision) setQuickReactions(next);
+    }).catch(() => undefined);
   };
 
   const linkMenuEnabled = visible && !reactionsOnly && !message?.queued && !!(onOpenLink || onCopyLink || onShareLink);
