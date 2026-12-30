@@ -33,22 +33,23 @@ export function latestBodyPerField(
 ): LatestBody | undefined {
   const dates: Partial<Record<BodyField, string>> = {};
   const values: Partial<Record<BodyField, number>> = {};
+  let newest: string | undefined;
   for (const log of logs) {
-    if (!log || typeof log.date !== 'string' || log.date > today) continue;
+    const date = log?.date;
+    if (typeof date !== 'string' || date > today) continue;
     for (const field of BODY_FIELDS) {
+      const knownDate = dates[field];
+      if (knownDate !== undefined && date < knownDate) continue;
       const value = log[field];
       if (!validBodyValue(field, value)) continue;
-      const knownDate = dates[field];
-      if (knownDate === undefined || log.date >= knownDate) {
-        dates[field] = log.date;
-        values[field] = value;
-      }
+      dates[field] = date;
+      values[field] = value;
+      if (newest === undefined || date > newest) newest = date;
     }
   }
-  const knownDates = Object.values(dates);
-  if (!knownDates.length) return undefined;
+  if (newest === undefined) return undefined;
   return {
-    date: knownDates.sort().at(-1)!,
+    date: newest,
     ...values,
     dates,
   };

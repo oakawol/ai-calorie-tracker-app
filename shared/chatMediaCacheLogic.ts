@@ -270,6 +270,9 @@ export function chatMediaCacheParsedFilesToPrune<T>(
       groups.set(groupKey, { entries: [entry], newest: entry.meta.lastAccessAt, created: entry.meta.createdAt });
     }
   }
+  // Common case: one thumbnail per message and the folder is still within
+  // budget. Nothing can be removed, so don't sort or allocate per-role sets.
+  if (groups.size === parsed.length && groups.size <= limit) return [];
   const ranked = [...groups.values()].sort((a, b) => b.newest - a.newest || b.created - a.created);
   const prune: T[] = [];
   ranked.forEach(({ entries }, index) => {

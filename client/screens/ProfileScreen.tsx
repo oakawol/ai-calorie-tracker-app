@@ -108,6 +108,7 @@ export default function ProfileScreen() {
   const accountRef = useRef<string | undefined>(n.user?.id);
   accountRef.current = n.user?.id;
   const actSeqRef = useRef(0);
+  const actPendingRef = useRef(false);
   const [rawFields, setRawFields] = useState<Record<string, string>>({});
   const rawValue = (key: string, computed: string) => rawFields[key] ?? computed;
   const setRawField = (key: string, value: string) => setRawFields(prev => ({ ...prev, [key]: value }));
@@ -195,6 +196,7 @@ export default function ProfileScreen() {
       setConfirmDelete(false);
       setDeleteText('');
       actSeqRef.current += 1;
+      actPendingRef.current = false;
       setBusy(false);
       return;
     }
@@ -238,45 +240,60 @@ export default function ProfileScreen() {
       return { finalTargets: null, minBurn: null };
     }
   }, [p]);
-  const sortedWeights = useMemo(() => n.weights
-    .filter((item) => item.date <= n.todayDate && isValidWeightKg(item.weight))
-    .sort((a, b) => a.date.localeCompare(b.date)), [n.weights, n.todayDate]);
+  // Journey cards only need the endpoints. Preserve the stable sort's
+  // first/last tie semantics without cloning and sorting all weight logs.
+  const weightRange = useMemo(() => {
+    let firstDate: string | undefined, lastDate: string | undefined;
+    let first: number | undefined, last: number | undefined;
+    for (const entry of n.weights) {
+      const date = entry.date;
+      if (!(date <= n.todayDate) || !isValidWeightKg(entry.weight)) continue;
+      if (firstDate === undefined || date.localeCompare(firstDate) < 0) { firstDate = date; first = entry.weight; }
+      if (lastDate === undefined || date.localeCompare(lastDate) >= 0) { lastDate = date; last = entry.weight; }
+    }
+    return { first, last };
+  }, [n.weights, n.todayDate]);
   const { bmr, bmiValue } = useMemo(() => {
     try {
-      const latest = sortedWeights.at(-1)?.weight;
+      const latest = weightRange.last;
       const profile = latest === undefined ? n.profile : { ...n.profile, weight: latest };
       const bmiResult = bmi(profile);
       return { bmr: calculateBmr(profile), bmiValue: Number.isFinite(bmiResult) ? bmiResult : null };
     } catch {
       return { bmr: null, bmiValue: null };
     }
-  }, [n.profile, sortedWeights]);
+  }, [n.profile, weightRange.last]);
 
-  const act = async (fn: () => Promise<unknown>, success: string, ownerAtTap?: string) => {
+  const act = async (fn: (current: () => boolean) => Promise<unknown>, success: string, ownerAtTap = n.user?.id ?? 'guest') => {
+    // Two taps can reach the same native button before disabled is painted.
+    if (actPendingRef.current || (accountRef.current ?? 'guest') !== ownerAtTap) return;
+    actPendingRef.current = true;
     const seq = ++actSeqRef.current;
+    const current = () => actSeqRef.current === seq && (accountRef.current ?? 'guest') === ownerAtTap;
     setBusy(true);
     setMessage('');
     setMessageIsError(false);
     try {
-      const result = await fn();
-      if (ownerAtTap === undefined || (accountRef.current ?? 'guest') === ownerAtTap) {
+      const result = await fn(current);
+      if (current()) {
         setMessageIsError(false);
         setMessage(typeof result === 'string' ? result : success);
       }
     } catch (e) {
-      if (ownerAtTap === undefined || (accountRef.current ?? 'guest') === ownerAtTap) {
+      if (current()) {
         setMessageIsError(true);
         setMessage(e instanceof Error ? e.message : 'Something went wrong.');
       }
     } finally {
-      if (actSeqRef.current === seq && (ownerAtTap === undefined || (accountRef.current ?? 'guest') === ownerAtTap)) {
+      if (current()) {
+        actPendingRef.current = false;
         setBusy(false);
       }
     }
   };
 
-  const latestWeight = sortedWeights.at(-1)?.weight ?? n.profile.weight;
-  const startWeight = isValidWeightKg(n.profile.startWeight) ? n.profile.startWeight : sortedWeights[0]?.weight ?? n.profile.weight;
+  const latestWeight = weightRange.last ?? n.profile.weight;
+  const startWeight = isValidWeightKg(n.profile.startWeight) ? n.profile.startWeight : weightRange.first ?? n.profile.weight;
   const goalWeight = n.profile.targetWeight;
   const journeyDone = journeyProgress(startWeight, latestWeight, goalWeight, n.profile.goal);
   const journeyPace = useMemo(() => {
@@ -325,9 +342,9 @@ export default function ProfileScreen() {
   const goalName = n.profile.goal === 'lose' ? 'Lose weight' : n.profile.goal === 'gain' ? 'Healthy gain' : 'Maintain journey';
   const stableDays = useMemo(
     () => n.profile.goal === 'maintain'
-      ? maintainStableDays(sortedWeights, goalWeight, n.todayDate)
+      ? maintainStableDays(n.weights, goalWeight, n.todayDate)
       : 0,
-    [goalWeight, n.profile.goal, n.todayDate, sortedWeights],
+    [goalWeight, n.profile.goal, n.todayDate, n.weights],
   );
   const scrollSectionIntoView = useCallback((id: string) => {
     const sectionY = sectionOffsets.current[id];
@@ -436,7 +453,7 @@ export default function ProfileScreen() {
       : null;
     if (journeyDirectionError) { setMessageIsError(true); setMessage(journeyDirectionError); return; }
     const ownerAtTap = n.user?.id ?? 'guest';
-    void act(async () => {
+    void act(async current => {
       const patch: Partial<Profile> = {};
       const savedNotes: string[] = [];
       if (changed.rate) {
@@ -476,7 +493,7 @@ export default function ProfileScreen() {
         }
       }
       await n.updateProfile(patch);
-      if ((accountRef.current ?? 'guest') !== ownerAtTap) return;
+      if (!current()) return;
       setP(prev => ({ ...prev, ...patch }));
       setSavedGoalProfile(prev => ({ ...prev, ...patch }));
       if (patch.weeklyRateKg !== undefined) setFatLossRate(String(Number(weeklyRateValueKg(patch.weeklyRateKg, unitSystem).toFixed(2))));
@@ -563,15 +580,15 @@ export default function ProfileScreen() {
       <ProfileSection
         id="current-journey"
         title="Current Journey"
-        summary={sortedWeights.length === 0 ? 'Add your first weight to build your path' : `${goalName} · ${Math.round(journeyDone * 100)}% complete${expectedGoalDate ? ` · Goal ${friendlyJourneyDate(expectedGoalDate)}` : journeyGoalReached(n.profile.goal, latestWeight, goalWeight) ? ' · Goal reached' : ''}`}
+        summary={weightRange.last === undefined ? 'Add your first weight to build your path' : `${goalName} · ${Math.round(journeyDone * 100)}% complete${expectedGoalDate ? ` · Goal ${friendlyJourneyDate(expectedGoalDate)}` : journeyGoalReached(n.profile.goal, latestWeight, goalWeight) ? ' · Goal reached' : ''}`}
         icon={<JourneyDirectionIcon goal={n.profile.goal} />}
-        collapsedContent={sortedWeights.length > 0 ? <CurrentJourneyCollapsed latestWeight={latestWeight} goalWeight={goalWeight} progress={journeyDone} goal={n.profile.goal} unitSystem={unitSystem} /> : undefined}
+        collapsedContent={weightRange.last !== undefined ? <CurrentJourneyCollapsed latestWeight={latestWeight} goalWeight={goalWeight} progress={journeyDone} goal={n.profile.goal} unitSystem={unitSystem} /> : undefined}
         collapsedContentHeight={50}
         {...sectionProps('current-journey')}
       >
         <CurrentJourneyCard
           goal={n.profile.goal}
-          hasWeight={sortedWeights.length > 0}
+          hasWeight={weightRange.last !== undefined}
           startWeight={startWeight}
           latestWeight={latestWeight}
           goalWeight={goalWeight}
@@ -688,7 +705,7 @@ export default function ProfileScreen() {
         {goalDirty && (
           <View style={{ backgroundColor: C.cardInner, borderColor: C.yellow, borderWidth: 1.5, borderRadius: 16, padding: 10, gap: 8 }}>
             <Text style={s.sub}>{manualPreview ? 'You changed profile details. Your manual daily target stays after save.' : 'You changed your goal settings. Save to use the new daily target.'}</Text>
-            <Button title="Save my daily target" disabled={busy} onPress={() => { const ownerAtTap = n.user?.id ?? 'guest'; void act(async () => {
+            <Button title="Save my daily target" disabled={busy} onPress={() => { const ownerAtTap = n.user?.id ?? 'guest'; void act(async current => {
               const displayName = p.displayName.trim();
               if (!displayName || displayName.length > 100) throw new Error('Enter your name, up to 100 characters.');
               // Merge only the goal fields onto the latest profile, so a
@@ -713,7 +730,7 @@ export default function ProfileScreen() {
                 : null;
               if (directionError) throw new Error(directionError);
               await n.updateGoals(calculateGoals(merged), merged);
-              if ((accountRef.current ?? 'guest') !== ownerAtTap) return;
+              if (!current()) return;
               setP(merged);
               setSavedGoalProfile(merged);
               prevExternalProfileRef.current = merged;
@@ -739,7 +756,7 @@ export default function ProfileScreen() {
       <ProfileSection id="account" title="Your account" summary={n.user ? (n.user.email ?? 'Signed in') : 'Local mode · sign in to sync'} icon={<CircleUserRound color={C.text} size={22} />} {...sectionProps('account')}>
         <Text style={s.sub}>{n.user ? n.user.email : 'You are in local mode on this device. Sign in with your Oakawol email account to sync with your private server.'}</Text>
         {n.user ? (
-          <Button title="Sign out" secondary disabled={busy} onPress={() => void act(n.signOut, 'Signed out.')} />
+          <Button title="Sign out" secondary disabled={busy} onPress={() => void act(() => n.signOut(), 'Signed out.')} />
         ) : (
           <>
             <Button title="Sign in with email code" onPress={() => router.push('/auth' as never)} />
@@ -748,7 +765,7 @@ export default function ProfileScreen() {
             ) : (
               <>
                 <Text style={[s.sub, { color: C.danger, fontWeight: '800' }]}>This replaces your guest diary on this device with sample data. Your real meals and progress will be removed. This cannot be undone.</Text>
-                <Button title="Confirm reset demo data" disabled={busy} onPress={() => void act(async () => { await n.resetDemo(); setConfirmResetDemo(false); }, 'Demo restored.')} />
+                <Button title="Confirm reset demo data" disabled={busy} onPress={() => void act(async current => { await n.resetDemo(); if (current()) setConfirmResetDemo(false); }, 'Demo restored.')} />
                 <Button title="Keep my diary" secondary disabled={busy} onPress={() => setConfirmResetDemo(false)} />
               </>
             )}
@@ -767,7 +784,7 @@ export default function ProfileScreen() {
             </View>
             <View style={{ alignItems: 'center', gap: 3 }}>
               <Switch accessibilityLabel="Weekly PDF report email switch" value={weeklyReport === true} disabled={busy || weeklyReportStatus !== 'ready'}
-                onValueChange={(value) => { void hapticStrongSelection(); const ownerAtTap = n.user?.id ?? 'guest'; void act(async () => { const saved = await n.setWeeklyReportEmail(value, ownerAtTap); if ((accountRef.current ?? 'guest') === ownerAtTap) { setWeeklyReport(saved); setWeeklyReportStatus('ready'); } }, 'Weekly report email setting saved.', ownerAtTap); }}
+                onValueChange={(value) => { void hapticStrongSelection(); const ownerAtTap = n.user?.id ?? 'guest'; void act(async current => { const saved = await n.setWeeklyReportEmail(value, ownerAtTap); if (current()) { setWeeklyReport(saved); setWeeklyReportStatus('ready'); } }, 'Weekly report email setting saved.', ownerAtTap); }}
                 trackColor={{ true: C.green, false: C.line }} thumbColor="#FFFFFF" ios_backgroundColor={C.line} />
               <Text style={{ color: weeklyReportStatus === 'error' ? C.danger : weeklyReport ? C.green : C.muted, fontSize: 12, fontWeight: '900' }}>{weeklyReportStatus === 'loading' ? 'Loading' : weeklyReportStatus === 'error' ? 'Unavailable' : weeklyReport ? 'On' : 'Off'}</Text>
             </View>
@@ -793,7 +810,7 @@ export default function ProfileScreen() {
               <TextInput accessibilityLabel="Type DELETE to confirm account deletion" value={deleteText} onChangeText={setDeleteText} autoCapitalize="characters" autoCorrect={false}
                 placeholder="DELETE" placeholderTextColor={C.muted} style={[s.input, { borderColor: C.danger, color: C.text, backgroundColor: C.dangerSurfaceInner }]} selectionColor={C.danger} cursorColor={C.danger} />
               <FeedbackPressable accessibilityRole="button" accessibilityLabel="Permanently delete my account" disabled={busy || deleteText !== 'DELETE'}
-                onPress={() => void act(async () => { await n.deleteAccount(); setConfirmDelete(false); setDeleteText(''); }, 'Your account and private photos were deleted.')}
+                onPress={() => void act(async current => { await n.deleteAccount(); if (current()) { setConfirmDelete(false); setDeleteText(''); } }, 'Your account and private photos were deleted.')}
                 style={{ backgroundColor: deleteText === 'DELETE' ? C.danger : C.dangerSurfaceInner, borderWidth: 1, borderColor: C.danger, borderRadius: 14, paddingVertical: 14, alignItems: 'center' }}>
                 <Text style={{ color: deleteText === 'DELETE' ? C.onDanger : C.muted, fontSize: 14, fontWeight: '900' }}>Permanently delete my account</Text>
               </FeedbackPressable>
@@ -803,7 +820,8 @@ export default function ProfileScreen() {
         </ProfileSection>
       </>)}
       </View>
-      {!!message && <View style={{ backgroundColor: C.cardInner, borderWidth: 1, borderColor: messageIsError ? C.danger : C.green, borderRadius: 14, padding: 12 }}><Text accessibilityRole="alert" style={[s.sub, { color: messageIsError ? C.danger : C.text }]}>{message}</Text></View>}
+      {/* Keep the visual footer near the action; only the first copy announces the result. */}
+      {!!message && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ backgroundColor: C.cardInner, borderWidth: 1, borderColor: messageIsError ? C.danger : C.green, borderRadius: 14, padding: 12 }}><Text style={[s.sub, { color: messageIsError ? C.danger : C.text }]}>{message}</Text></View>}
     </Page>
   );
 }

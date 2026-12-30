@@ -632,29 +632,37 @@ export default function ProgressScreen() {
 // Granular cards: each picks only the slice it renders, so saving a body
 // measurement or a progress photo no longer rerenders the whole Progress
 // screen (chart, badges, garden) while this tab stays mounted.
+const emptyBodyDraft = { bodyFat: '', waist: '', chest: '', arm: '', thigh: '' };
+const bodyDraftFields = Object.keys(emptyBodyDraft) as (keyof typeof emptyBodyDraft)[];
+
 const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ userId, unitSystem, today, profileBodyFatPct, onError }: {
   userId?: string; unitSystem: 'metric' | 'imperial'; today: string; profileBodyFatPct?: number; onError: (owner: string | undefined, message: string) => void;
 }) {
   useAppTheme();
   const d = useNutritionPick(['addBodyLog', 'bodyLogs']);
-  const [bodyFat, setBodyFat] = useState('');
-  const [waist, setWaist] = useState('');
-  const [chest, setChest] = useState('');
-  const [arm, setArm] = useState('');
-  const [thigh, setThigh] = useState('');
+  const [draft, setDraft] = useState(emptyBodyDraft);
+  const versions = useRef({ bodyFat: 0, waist: 0, chest: 0, arm: 0, thigh: 0 });
+  const updateField = (key: keyof typeof draft, value: string) => {
+    versions.current[key]++;
+    setDraft(current => ({ ...current, [key]: value }));
+  };
+  const { bodyFat, waist, chest, arm, thigh } = draft;
   const [savingBody, setSavingBody] = useState(false);
-  const savingBodyRef = useRef(false);
+  const savingBodyRef = useRef<object | null>(null);
+  // A remounted visit, even for the same account, must own its own feedback.
+  useLayoutEffect(() => () => { savingBodyRef.current = null; }, []);
   const draftUnitRef = useRef(unitSystem);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const fromUnit = draftUnitRef.current;
     if (fromUnit === unitSystem) return;
     draftUnitRef.current = unitSystem;
-    // Length drafts convert with the unit switch.
-    // Body fat percent stays exactly as typed.
-    setWaist(value => convertLengthDraft(value, fromUnit, unitSystem));
-    setChest(value => convertLengthDraft(value, fromUnit, unitSystem));
-    setArm(value => convertLengthDraft(value, fromUnit, unitSystem));
-    setThigh(value => convertLengthDraft(value, fromUnit, unitSystem));
+    setDraft(current => ({
+      ...current,
+      waist: convertLengthDraft(current.waist, fromUnit, unitSystem),
+      chest: convertLengthDraft(current.chest, fromUnit, unitSystem),
+      arm: convertLengthDraft(current.arm, fromUnit, unitSystem),
+      thigh: convertLengthDraft(current.thigh, fromUnit, unitSystem),
+    }));
   }, [unitSystem]);
   // Latest value for each field on its own. A newer waist only
   // log must not hide an older body fat value.
@@ -674,11 +682,11 @@ const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ userId, 
           : 'No body measurements yet. Add body fat or tape measurements below.'}
     </Text>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-      <Field label="Body fat percent" value={bodyFat} onChange={setBodyFat} keyboard />
-      <Field label={unitSystem === 'imperial' ? 'Waist in' : 'Waist cm'} value={waist} onChange={setWaist} keyboard />
-      <Field label={unitSystem === 'imperial' ? 'Chest in' : 'Chest cm'} value={chest} onChange={setChest} keyboard />
-      <Field label={unitSystem === 'imperial' ? 'Arm in' : 'Arm cm'} value={arm} onChange={setArm} keyboard />
-      <Field label={unitSystem === 'imperial' ? 'Thigh in' : 'Thigh cm'} value={thigh} onChange={setThigh} keyboard />
+      <Field label="Body fat percent" value={bodyFat} onChange={value => updateField('bodyFat', value)} keyboard />
+      <Field label={unitSystem === 'imperial' ? 'Waist in' : 'Waist cm'} value={waist} onChange={value => updateField('waist', value)} keyboard />
+      <Field label={unitSystem === 'imperial' ? 'Chest in' : 'Chest cm'} value={chest} onChange={value => updateField('chest', value)} keyboard />
+      <Field label={unitSystem === 'imperial' ? 'Arm in' : 'Arm cm'} value={arm} onChange={value => updateField('arm', value)} keyboard />
+      <Field label={unitSystem === 'imperial' ? 'Thigh in' : 'Thigh cm'} value={thigh} onChange={value => updateField('thigh', value)} keyboard />
     </View>
     <Button title={savingBody ? 'Saving measurements' : 'Save body measurements'} secondary disabled={savingBody} onPress={() => {
       if (savingBodyRef.current) return;
@@ -688,12 +696,27 @@ const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ userId, 
       if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].every((value) => value === undefined)) { onError(userId, 'Add at least one body measurement.'); return; }
       if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].some(value => value !== undefined && (!Number.isFinite(value) || value <= 0 || value > 300))) { onError(userId, 'Enter measurements as valid numbers.'); return; }
       if (entry.bodyFatPct !== undefined && (entry.bodyFatPct < 5 || entry.bodyFatPct > 60)) { onError(userId, 'Body fat should be between 5 and 60 percent.'); return; }
-      savingBodyRef.current = true;
+      const submitted = { ...versions.current };
+      savingBodyRef.current = submitted;
       setSavingBody(true);
       void d.addBodyLog(entry).then(() => {
-        setBodyFat(''); setWaist(''); setChest(''); setArm(''); setThigh(''); onError(userId, '');
-      }).catch((saveError) => onError(userId, saveError instanceof Error ? saveError.message : 'Could not save body log.'))
-        .finally(() => { savingBodyRef.current = false; setSavingBody(false); });
+        if (savingBodyRef.current !== submitted) return;
+        // Clear only the submitted values. Keep edits made during the write,
+        // including a new draft deliberately retyped with the same value.
+        const settled = { ...versions.current };
+        setDraft(current => {
+          const next = { ...current };
+          for (const key of bodyDraftFields) if (settled[key] === submitted[key]) next[key] = '';
+          return next;
+        });
+        onError(userId, '');
+      }).catch((saveError) => {
+        if (savingBodyRef.current === submitted) onError(userId, saveError instanceof Error ? saveError.message : 'Could not save body log.');
+      }).finally(() => {
+        if (savingBodyRef.current !== submitted) return;
+        savingBodyRef.current = null;
+        setSavingBody(false);
+      });
     }} />
   </Card>
   );

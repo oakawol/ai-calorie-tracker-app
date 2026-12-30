@@ -1,7 +1,7 @@
 import { useStableAnimatedValue } from '../useStableAnimatedValue';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, Easing, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Alert, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
@@ -177,8 +177,12 @@ export default function TodayScreen() {
   const foreground = appState !== 'background' && appState !== 'inactive';
   const [burnOpen, setBurnOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
-  const [stepsOpen, setStepsOpen] = useState(false);
-  const [sheet, setSheet] = useState<'resources' | 'rewards' | null>(null);
+  // This tab can remain mounted across navigation or account switches. An
+  // open sheet belongs to one visit (including A→B→A), not the tab forever.
+  const sheetVisit = useMemo(() => ({ owner, focused }), [owner, focused]);
+  const [opening, setOpening] = useState<{ visit: typeof sheetVisit; kind: 'steps' | 'resources' | 'rewards' } | null>(null);
+  const sheet = focused && opening?.visit === sheetVisit ? opening.kind : null;
+  const closeSheet = useCallback(() => setOpening(current => current === opening ? null : current), [opening]);
   const [celebration, setCelebration] = useState<{ visit: CelebrationVisit; label: string } | null>(null);
   const celebrationBusyRef = useRef(false);
   const [celebrationRetry, setCelebrationRetry] = useState(0);
@@ -238,11 +242,14 @@ export default function TodayScreen() {
     try {
       const status = await getHealthStatus(owner);
       if (!isCurrent()) return;
-      if (!status.enabled) { setHealthSnapshot({ owner, date: clock.date, connected: false, summary: null }); return; }
+      const withoutReadings = (connected: boolean) => setHealthSnapshot(prev =>
+        prev && prev.owner === owner && prev.date === clock.date && prev.connected === connected && prev.summary === null
+          ? prev : { owner, date: clock.date, connected, summary: null });
+      if (!status.enabled) { withoutReadings(false); return; }
       const summary = await readHealthSummary(clock.date, owner).catch(() => null);
       if (isCurrent()) {
-        if (!summary || summary.date !== clock.date) { setHealthSnapshot({ owner, date: clock.date, connected: true, summary: null }); return; }
-        setHealthSnapshot(prev => prev && prev.owner === owner && prev.date === clock.date && prev.connected && prev.summary?.steps === summary.steps && prev.summary?.activeCalories === summary.activeCalories ? prev : { owner, date: clock.date, connected: true, summary: { date: summary.date, steps: summary.steps, activeCalories: summary.activeCalories } });
+        if (!summary || summary.date !== clock.date) { withoutReadings(true); return; }
+        setHealthSnapshot(prev => prev && prev.owner === owner && prev.date === clock.date && prev.connected && prev.summary && prev.summary.steps === summary.steps && prev.summary?.activeCalories === summary.activeCalories ? prev : { owner, date: clock.date, connected: true, summary: { date: summary.date, steps: summary.steps, activeCalories: summary.activeCalories } });
       }
     } catch {
       if (isCurrent()) setHealthSnapshot(null);
@@ -288,13 +295,13 @@ export default function TodayScreen() {
   // One spoken label for the whole card. Low chips inside it are
   // visual only, so no button nests inside this button on Android
   // or iOS. Percent words carry the true percent.
-  const microAccessibilityLabel = 'Open Nutrition for vitamins and minerals. Vitamins '
+  const microAccessibilityLabel = useMemo(() => !insightsOpen ? '' : 'Open Nutrition for vitamins and minerals. Vitamins '
     + spokenMicroLabel(micros.vitaminsPctLabel) + '. Minerals '
     + spokenMicroLabel(micros.mineralsPctLabel) + '.'
     + (micros.low.length
       ? ' Low nutrients: ' + micros.low.map(row => row.label + ' '
         + microPercentSpokenLabel(row.exactPct, row.coveragePct < 100)).join(', ') + '.'
-      : '');
+      : ''), [insightsOpen, micros]);
   const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, { ...goal, fiber: fiberGoal }, micros.rows), [entries, fiberGoal, goal, micros.rows, n.appSettings.homeNutrients]);
   const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;
   const steps = resolveTodaySteps({ connected: healthConnected, summaryLoaded: healthSummary !== null, summarySteps: healthSummary?.steps ?? null });
@@ -425,7 +432,7 @@ export default function TodayScreen() {
   ] as const;
 
   const go = (path: '/log' | '/profile') => { void hapticTabSelect(); if (path === '/log') n.setSelectedDate(today); router.navigate(path as never); };
-  const openSteps = useCallback(() => setStepsOpen(true), []);
+  const openSteps = useCallback(() => setOpening({ visit: sheetVisit, kind: 'steps' }), [sheetVisit]);
 
   return <>
     <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} backdrop={false}>
@@ -602,7 +609,7 @@ export default function TodayScreen() {
 
       <View style={{ flexDirection: 'row', gap: 12 }}>
         {([['resources', 'Resources', BookOpen], ['rewards', 'Rewards', Gift]] as const).map(([id, label, Icon]) => <FeedbackPressable key={id}
-          accessibilityRole="button" accessibilityLabel={'Open ' + label} onPress={() => { void hapticTabSelect(); setSheet(id); }}
+          accessibilityRole="button" accessibilityLabel={'Open ' + label} onPress={() => { void hapticTabSelect(); setOpening({ visit: sheetVisit, kind: id }); }}
           style={{ flex: 1, minWidth: 0, overflow: 'hidden', backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 22, padding: compact ? 14 : 18, gap: 8 }}>
           <Icon color={C.text} size={21} />
           <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>{label}</Text>
@@ -621,10 +628,11 @@ export default function TodayScreen() {
         <Text style={[s.sub, { textAlign: 'center' }]}>Beautiful work. This one is yours.</Text>
       </View>
     </View>}
-    <StepsDetailModal key={owner ?? 'guest'} visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
-    <Modal visible={sheet !== null} transparent statusBarTranslucent animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={() => setSheet(null)}>
-      <FeedbackPressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end' }}>
-        <FeedbackPressable accessible={false} onPress={() => undefined} style={{ overflow: 'hidden', backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: C.line, maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
+    <StepsDetailModal key={owner ?? 'guest'} visible={sheet === 'steps'} onClose={closeSheet} owner={owner} stepsGoal={stepsGoal} />
+    <Modal visible={sheet === 'resources' || sheet === 'rewards'} transparent statusBarTranslucent animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={closeSheet}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end' }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close sheet" onPress={closeSheet} style={StyleSheet.absoluteFill} />
+        <View style={{ overflow: 'hidden', backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: C.line, maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
           <View accessible={false} style={{ alignSelf: 'center', width: 34, height: 4, borderRadius: 2, backgroundColor: C.muted, opacity: 0.38 }} />
           <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 14 }} showsVerticalScrollIndicator={false}>
           {sheet === 'resources' ? <>
@@ -639,10 +647,10 @@ export default function TodayScreen() {
               <Text style={s.sub}>{note}</Text>
             </View>)}
           </> : sheet === 'rewards' ? <RewardsSheetContent active /> : null}
-          <Button title="Close" secondary onPress={() => setSheet(null)} />
+          <Button title="Close" secondary onPress={closeSheet} />
           </ScrollView>
-        </FeedbackPressable>
-      </FeedbackPressable>
+        </View>
+      </View>
     </Modal>
   </>;
 }

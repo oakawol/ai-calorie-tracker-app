@@ -4,13 +4,13 @@ import { buildWidgetSnapshot } from '../shared/widgetData';
 import { diaryDateFor } from '../shared/appSettingsLogic';
 import { useNutritionPick } from '../src/store';
 import { useAppTheme } from '../src/theme/ThemeContext';
-import { clearWidgetSnapshot, syncWidgetSnapshot } from '../src/services/widgetSync';
+import { clearWidgetSnapshot, hasNativeWidget, syncWidgetSnapshot } from '../src/services/widgetSync';
 import { microSummary, useFoodCatalogueReady } from './MicronutrientsCard';
 
 export default function WidgetSync() {
   const n = useNutritionPick(['baseGoals', 'goals', 'logs', 'profile', 'ready', 'todayDate', 'appSettings', 'user']);
   const { mode } = useAppTheme();
-  const catalogueReady = useFoodCatalogueReady();
+  const catalogueReady = useFoodCatalogueReady(n.ready && Boolean(n.profile.onboardingCompleted) && n.logs.length > 0);
   const currentOwner = n.user?.id;
   const ownerRef = useRef(currentOwner);
   const readyRef = useRef(n.ready);
@@ -20,17 +20,25 @@ export default function WidgetSync() {
   onboardingRef.current = n.profile.onboardingCompleted;
   const entriesRef = useRef<{ logs: typeof n.logs; date: string; owner: typeof currentOwner; entries: typeof n.logs } | null>(null);
 
+  // A failed native clear must not leave the previous user's nutrition in
+  // the launcher indefinitely. Retry on foreground, never by polling;
+  // stop listening after success or if this owner/onboarding state changes.
+  useEffect(() => {
+    if (!n.ready || n.profile.onboardingCompleted) return;
+    entriesRef.current = null;
+    if (clearWidgetSnapshot() || !hasNativeWidget()) return;
+    let alive = true;
+    const sub = AppState.addEventListener('change', state => {
+      if (state !== 'active' || !alive || !readyRef.current || onboardingRef.current || ownerRef.current !== currentOwner) return;
+      if (clearWidgetSnapshot()) { alive = false; sub.remove(); }
+    });
+    return () => { if (alive) { alive = false; sub.remove(); } };
+  }, [currentOwner, n.profile.onboardingCompleted, n.ready]);
+
   // catalogueReady is a real dependency: microSummary reads the lazily
   // loaded catalogue for fiber, so the widget must resync once it lands.
   useEffect(() => {
-    if (!n.ready) return;
-    // Default goals must never reach the widget.
-    // Before onboarding ends and after sign out the snapshot clears.
-    if (!n.profile.onboardingCompleted) {
-      entriesRef.current = null;
-      clearWidgetSnapshot();
-      return;
-    }
+    if (!n.ready || !n.profile.onboardingCompleted) return;
     // Build once per committed diary/theme/day/catalogue snapshot. On
     // resume retry the same immutable payload; native write dedupe still
     // decides if it needs recovery after a failed write or clear.

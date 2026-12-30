@@ -488,7 +488,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [menuFor, setMenuFor] = useState<ChatConversation | null>(null);
   const [renameText, setRenameText] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
-  const coachMenuSessionRef = useRef<{ owner: string | undefined; id: string } | null>(null);
+  const coachMenuSessionRef = useRef<{ owner: string | undefined; epoch: number; id: string } | null>(null);
   const renameDraftRef = useRef('');
   const renameFlightRef = useRef(new Set<string>());
   const [photo, setPhoto] = useState<AttachedPhoto | null>(null);
@@ -597,7 +597,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const dictationBusyRef = useRef(false);
   const attachmentBusyRef = useRef(false);
   const conversationIntentRef = useRef(0);
-  const newChatBusyRef = useRef(false);
+  const newChatBusyRef = useRef<number | null>(null);
   const dictationJobRef = useRef<number | null>(null);
   const dictationGenerationRef = useRef(0);
   const dictationNativeStartingRef = useRef(false);
@@ -698,12 +698,12 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setRenameBusy(false);
   }, []);
   const openCoachMenu = (conversation: ChatConversation) => {
-    const session = { owner: ownerRef.current, id: conversation.id };
+    const session = { owner: ownerRef.current, epoch: memoryOwnerEpochRef.current, id: conversation.id };
     coachMenuSessionRef.current = session;
     renameDraftRef.current = conversation.title;
     setMenuFor(conversation);
     setRenameText(conversation.title);
-    setRenameBusy(renameFlightRef.current.has(JSON.stringify([session.owner, session.id])));
+    setRenameBusy(renameFlightRef.current.has(JSON.stringify([session.epoch, session.id])));
   };
   const changeCoachRenameDraft = (text: string) => {
     if (!coachMenuSessionRef.current) return;
@@ -713,15 +713,16 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const saveCoachChatName = async () => {
     const session = coachMenuSessionRef.current;
     const name = renameDraftRef.current.trim();
-    if (!session || !name || ownerRef.current !== session.owner) return;
-    const key = JSON.stringify([session.owner, session.id]);
+    if (!session || !name || ownerRef.current !== session.owner || memoryOwnerEpochRef.current !== session.epoch) return;
+    const key = JSON.stringify([session.epoch, session.id]);
     if (renameFlightRef.current.has(key)) return;
     renameFlightRef.current.add(key);
     setRenameBusy(true);
-    const current = () => ownerRef.current === session.owner && coachMenuSessionRef.current === session;
+    const sameOwner = () => ownerRef.current === session.owner && memoryOwnerEpochRef.current === session.epoch;
+    const current = () => sameOwner() && coachMenuSessionRef.current === session;
     try {
       const updated = await oracleRenameChatConversation(session.id, name);
-      if (ownerRef.current !== session.owner) return;
+      if (!sameOwner()) return;
       conversationListEpochRef.current += 1;
       setConversations(items => items.map(item => item.id === updated.id ? updated : item));
       // Closing/reopening a sheet or editing its draft is a newer
@@ -732,7 +733,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     } finally {
       renameFlightRef.current.delete(key);
       const active = coachMenuSessionRef.current;
-      if (active && ownerRef.current === session.owner && active.owner === session.owner && active.id === session.id) setRenameBusy(false);
+      if (active && sameOwner() && active.epoch === session.epoch && active.id === session.id) setRenameBusy(false);
     }
   };
 
@@ -775,6 +776,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setSteps(null);
     setHealthSleepHours(null);
     memoryOwnerEpochRef.current += 1;
+    renameFlightRef.current.clear();
     memoryDraftRevisionRef.current += 1;
     memorySaveRef.current = null;
     setMemoryDraft('');
@@ -1007,18 +1009,15 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     });
   };
 
-  const { coachSummary, coachJourneyDone } = useMemo(() => {
-    const todayLogs = todayMicro.todayLogs;
-    const todayMacros = sumMacros(todayLogs);
-    // A custom profile goal wins over a stale saved goal, the
-    // same source Home uses.
-    const fiberGoal = resolveFiberGoalG(n.profile, n.goals);
-    const waterGoal = resolveWaterGoalMl(n.profile, n.goals);
+  // Water, steps and calorie updates don't change the historical weight range.
+  const { weights } = n;
+  const { weight: profileWeight, startWeight: profileStartWeight } = n.profile;
+  const { latestWeight, startWeight } = useMemo(() => {
     // Linear max by date. Greater or equal keeps the last entry on a
     // date tie, matching the stable ascending sort and its last item.
-    let latestWeightLog: (typeof n.weights)[number] | undefined;
-    let earliestWeightLog: (typeof n.weights)[number] | undefined;
-    for (const log of n.weights) {
+    let latestWeightLog: (typeof weights)[number] | undefined;
+    let earliestWeightLog: (typeof weights)[number] | undefined;
+    for (const log of weights) {
       if (log.date <= today) {
         if (!latestWeightLog || log.date.localeCompare(latestWeightLog.date) >= 0) {
           latestWeightLog = log;
@@ -1028,10 +1027,20 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         }
       }
     }
-    const latestWeight = latestWeightLog?.weight ?? n.profile.weight;
-    const startWeight = isValidWeightKg(n.profile.startWeight)
-      ? n.profile.startWeight
-      : earliestWeightLog?.weight ?? n.profile.weight;
+    const latestWeight = latestWeightLog?.weight ?? profileWeight;
+    const startWeight = isValidWeightKg(profileStartWeight)
+      ? profileStartWeight
+      : earliestWeightLog?.weight ?? profileWeight;
+    return { latestWeight, startWeight };
+  }, [weights, profileWeight, profileStartWeight, today]);
+
+  const { coachSummary, coachJourneyDone } = useMemo(() => {
+    const todayLogs = todayMicro.todayLogs;
+    const todayMacros = sumMacros(todayLogs);
+    // A custom profile goal wins over a stale saved goal, the
+    // same source Home uses.
+    const fiberGoal = resolveFiberGoalG(n.profile, n.goals);
+    const waterGoal = resolveWaterGoalMl(n.profile, n.goals);
     const summary = buildAiCoachDaySummary({
       calories: todayMacros.calories,
       calorieGoal: n.goals.calories,
@@ -1055,7 +1064,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       coachSummary: summary,
       coachJourneyDone: journeyProgress(startWeight, latestWeight, n.profile.targetWeight, n.profile.goal),
     };
-  }, [n.goals, n.logs, n.profile, n.streak.current, n.waterLogs, n.weights, steps, today, todayMicro]);
+  }, [n.goals, n.logs, n.profile, n.streak.current, n.waterLogs, latestWeight, startWeight, steps, today, todayMicro]);
 
   // The empty list becomes inverted after the first send. Read the committed
   // orientation on the frame, rather than closing over the old message count.
@@ -1106,16 +1115,18 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   }, []);
 
   async function newChat() {
-    if (sendingRef.current || busy || newChatBusyRef.current) return;
+    const epoch = memoryOwnerEpochRef.current;
+    if (sendingRef.current || busy || newChatBusyRef.current === epoch) return;
     const ownerAtStart = ownerRef.current;
+    const sameOwner = () => ownerRef.current === ownerAtStart && memoryOwnerEpochRef.current === epoch;
     const intent = invalidateCoachComposer();
-    const current = () => conversationIntentRef.current === intent && ownerRef.current === ownerAtStart;
-    newChatBusyRef.current = true;
+    const current = () => conversationIntentRef.current === intent && sameOwner();
+    newChatBusyRef.current = epoch;
     setDrawer(false);
     setError('');
     try {
       const conversation = await oracleCreateChatConversation();
-      if (ownerRef.current !== ownerAtStart) return;
+      if (!sameOwner()) return;
       localMessagesRef.current.delete(conversation.id);
       conversationListEpochRef.current += 1;
       setConversations(items => [conversation, ...items.filter(item => item.id !== conversation.id)]);
@@ -1136,9 +1147,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     } catch (e) {
       if (!current()) return;
       if (loading && activeIdRef.current) await openConversation(activeIdRef.current);
-      if (ownerRef.current === ownerAtStart) setError(e instanceof Error ? e.message : 'A new chat could not be created.');
+      if (sameOwner()) setError(e instanceof Error ? e.message : 'A new chat could not be created.');
     } finally {
-      newChatBusyRef.current = false;
+      if (newChatBusyRef.current === epoch) newChatBusyRef.current = null;
     }
   }
 
@@ -2182,11 +2193,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
   const voiceOpeningForRender = voiceOpeningRef.current;
   const firstName = firstNameFrom(n.profile.displayName);
-  const activeConversation = conversations.find(item => item.id === activeId) ?? null;
   const visibleConversations = useMemo(() => {
+    if (!drawer || !screenFocused) return conversations;
     const query = drawerSearch.trim().toLowerCase();
     return query ? conversations.filter(item => item.title.toLowerCase().includes(query)) : conversations;
-  }, [conversations, drawerSearch]);
+  }, [conversations, drawerSearch, drawer, screenFocused]);
   function renderActionCard(messageId: string, card: ActionCardState | undefined) {
     if (!card) return null;
     const busyCard = card.status === 'busy';
@@ -2782,7 +2793,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
                   </View>
                   <Text style={{ color: C.text, fontSize: 10.5, fontWeight: '800', textAlign: 'center' }}>Default</Text>
                 </FeedbackPressable>
-                {ANIMATED_CHAT_THEMES.map(item => (
+                {drawer && screenFocused && ANIMATED_CHAT_THEMES.map(item => (
                   <FeedbackPressable
                     key={item.id}
                     accessibilityLabel={`AI Wallpaper ${item.label}`}
@@ -2842,16 +2853,16 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             <FeedbackPressable accessibilityLabel="Delete chat" onPress={() => {
               if (!menuFor) return;
               const session = coachMenuSessionRef.current;
-              if (!session || session.id !== menuFor.id || session.owner !== ownerRef.current) return;
+              if (!session || session.id !== menuFor.id || session.owner !== ownerRef.current || session.epoch !== memoryOwnerEpochRef.current) return;
               const target = menuFor;
               Alert.alert('Delete this chat?', 'This chat and its messages will be removed.', [
                 { text: 'Cancel', style: 'cancel' },
                 { text: 'Delete', style: 'destructive', onPress: () => void (async () => {
-                  if (coachMenuSessionRef.current !== session || ownerRef.current !== session.owner) return;
-                  const ownerAtStart = session.owner;
+                  const sameOwner = () => ownerRef.current === session.owner && memoryOwnerEpochRef.current === session.epoch;
+                  if (coachMenuSessionRef.current !== session || !sameOwner()) return;
                   try {
                     await oracleDeleteChatConversation(target.id);
-                    if (ownerRef.current !== ownerAtStart) return;
+                    if (!sameOwner()) return;
                     localMessagesRef.current.delete(target.id);
                     conversationDraftsRef.current.delete(target.id);
                     void hapticDelete();
@@ -2877,7 +2888,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
                     }
                     if (coachMenuSessionRef.current === session) closeCoachMenu();
                   } catch (e) {
-                    if (ownerRef.current !== ownerAtStart || coachMenuSessionRef.current !== session) return;
+                    if (!sameOwner() || coachMenuSessionRef.current !== session) return;
                     setError(e instanceof Error ? e.message : 'The chat could not be deleted.');
                   }
                 })() },

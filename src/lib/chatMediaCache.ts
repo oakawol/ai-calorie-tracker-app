@@ -247,7 +247,11 @@ function storedFile(
       if (best && (entry.parsed.lastAccessAt < best.parsed.lastAccessAt
         || (entry.parsed.lastAccessAt === best.parsed.lastAccessAt && entry.order >= best.order))) continue;
       let size: number;
-      try { size = entry.file.size ?? 0; if (size <= 0) continue; } catch { failedStat = true; continue; }
+      try {
+        size = entry.file.size;
+        if (!Number.isSafeInteger(size) || size < 0) { failedStat = true; continue; }
+        if (size === 0) continue;
+      } catch { failedStat = true; continue; }
       best = entry;
       bestSize = size;
     }
@@ -314,9 +318,12 @@ function deleteIdentityFiles(
   // the original half of the pair beside it, and the
   // other way round.
   for (const file of listRawFiles(mediaDirectory(accountId, roomId, kind, thumb))) {
-    if (file.uri === keepUri) continue;
-    const parsed = parseChatMediaCacheFileName(file.name);
-    if (parsed && matches(parsed)) deleteFile(file);
+    // A sibling may disappear or become unreadable after enumeration.
+    // Superseded-sibling cleanup must never reject a fully published file.
+    try {
+      const parsed = lookupFileName(file.name);
+      if (parsed && matches(parsed) && file.uri !== keepUri) deleteFile(file);
+    } catch { /* Retry unreadable siblings on a later maintenance pass. */ }
   }
 }
 
@@ -370,9 +377,10 @@ function pruneDirectory(
       const tmp = name.match(/^\.tmp-[a-z0-9]+(?:-(?:original|preview))?-(\d+)-/i);
       if (tmp && Date.now() - Number(tmp[1]) > 60 * 60 * 1000) { leftovers.push(file); continue; }
       const size = file.size;
+      if (!Number.isSafeInteger(size) || size < 0) return null;
       const parsed = lookupFileName(name);
       if (size === 0 && parsed) leftovers.push(file);
-      else if ((size ?? 0) > 0) files.push({ file, parsed, uri: file.uri });
+      else if (size > 0) files.push({ file, parsed, uri: file.uri });
     }
   } catch { return null; }
   for (const file of leftovers) deleteFile(file);
@@ -444,9 +452,10 @@ function pruneDirectory(
   }
   for (const key of memory.keys()) {
     if (!key.startsWith(prefix)) continue;
-    const isThumb = key.includes('|thumb|');
+    const otherBucket = !key.startsWith(activePrefix);
+    if (otherBucket && !prunedGroups.size) continue;
     const identities = identitiesForKey(key);
-    if (isThumb !== thumb) {
+    if (otherBucket) {
       // Pruning originals also deleted their thumbnails above. Drop
       // those marks too, or verify once would serve a deleted thumb.
       if (prunedGroups.size && identities.some(identity => prunedGroups.has(chatMediaCacheIdentityGroup(identity)))) {
@@ -472,9 +481,10 @@ function pruneDirectory(
   }
   for (const key of lastAccessByKey.keys()) {
     if (!key.startsWith(prefix)) continue;
-    const isThumb = key.includes('|thumb|');
+    const otherBucket = !key.startsWith(activePrefix);
+    if (otherBucket && !prunedGroups.size) continue;
     const identities = identitiesForKey(key);
-    if (isThumb !== thumb) {
+    if (otherBucket) {
       if (prunedGroups.size && identities.some(identity => prunedGroups.has(chatMediaCacheIdentityGroup(identity)))) {
         lastAccessByKey.delete(key);
       }
@@ -947,8 +957,9 @@ export async function chatMediaCacheStats(
           for (const file of folder.exists ? folder.list() : []) {
             if (shouldYield()) { await yieldTurn(); if (!resume()) return null; }
             if (!(file instanceof File)) continue;
-            const size = file.size ?? 0;
-            if (!Number.isFinite(size) || size <= 0) continue;
+            const size = file.size;
+            if (!Number.isSafeInteger(size) || size < 0) return null;
+            if (size === 0) continue;
             // Staging files count toward bytes; only ready originals/previews
             // count toward media groups, matching existing storage semantics.
             totals.bytes += size;

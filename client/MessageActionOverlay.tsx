@@ -1,5 +1,5 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Copy from 'lucide-react-native/icons/copy';
@@ -167,19 +167,20 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   const [quickReactions, setQuickReactions] = useState<string[]>(DEFAULT_QUICK_REACTIONS);
   const [recentReactions, setRecentReactions] = useState<string[]>([]);
   const [chargingEmoji, setChargingEmoji] = useState<string | null>(null);
-  const reactionClaimedRef = useRef(false);
-  const claimReaction = () => {
-    if (reactionClaimedRef.current) return false;
-    reactionClaimedRef.current = true;
+  // All controls share one claim, including a held emoji whose timer can
+  // finish while another finger is tapping an action or the backdrop.
+  const interaction = useRef({ actionClaimed: false, dismissed: false });
+  const claimAction = () => {
+    if (interaction.current.actionClaimed || interaction.current.dismissed) return false;
+    interaction.current.actionClaimed = true;
     return true;
   };
-  // One menu action per open, so a rapid double tap cannot pin, delete or
-  // open a link twice before the overlay unmounts.
-  const menuClaimedRef = useRef(false);
-  const claimMenuAction = () => {
-    if (menuClaimedRef.current) return false;
-    menuClaimedRef.current = true;
-    return true;
+  const dismissOverlay = () => {
+    // An action may leave the menu open (e.g. a pin already in progress).
+    // Back and outside taps must still work, but only deliver Close once.
+    if (interaction.current.dismissed) return;
+    interaction.current.dismissed = true;
+    onClose();
   };
   // Changes made before the stored prefs finish loading must win over the
   // load, otherwise a fast reaction overwrites the saved recent list with
@@ -196,8 +197,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   }, [visible, message?.id]);
 
   useEffect(() => {
-    reactionClaimedRef.current = false;
-    menuClaimedRef.current = false;
+    interaction.current = { actionClaimed: false, dismissed: false };
     setPickerOpen(false);
     setChargingEmoji(null);
     progress.setValue(0);
@@ -233,7 +233,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
         cachedEmojiPicker = module.default;
         if (alive) setEmojiPicker(() => module.default);
       })
-      .catch(() => undefined);
+      .catch(() => { if (alive) setPickerOpen(false); });
     return () => { alive = false; };
   }, [pickerOpen]);
 
@@ -273,6 +273,13 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
       .catch(() => undefined);
   };
 
+  const linkMenuEnabled = visible && !reactionsOnly && !message?.queued && !!(onOpenLink || onCopyLink || onShareLink);
+  const menuText = message?.text ?? '';
+  const menuPreview = message?.linkPreview;
+  const linkUrl = useMemo(() => linkMenuEnabled
+    ? linkPreviewOpenUrl(menuPreview, menuText) || firstChatLinkUrl(menuText)
+    : null, [linkMenuEnabled, menuPreview, menuText]);
+
   // Keep the native modal mounted while dismissing so iOS can signal
   // that presenting the next modal is safe.
   if (!visible || !message) return <Modal visible={false} transparent animationType="fade" onRequestClose={onClose} onDismiss={Platform.OS === 'ios' ? onDismiss : undefined} statusBarTranslucent />;
@@ -280,8 +287,6 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   // and unsend cannot target it. Its only action is Cancel sending.
   const queued = Boolean(message.queued);
   const align = own ? 'flex-end' : 'flex-start';
-  const linkUrl = linkPreviewOpenUrl(message.linkPreview, message.text)
-    || firstChatLinkUrl(message.text);
   const menuBackground = Platform.OS === 'android' ? (dark ? 'rgba(24,24,32,0.97)' : 'rgba(255,255,255,0.97)') : dark ? 'rgba(24,24,32,0.78)' : 'rgba(255,255,255,0.88)';
   const pillBackground = Platform.OS === 'android' ? (dark ? 'rgba(20,20,28,0.97)' : 'rgba(255,255,255,0.97)') : dark ? 'rgba(20,20,28,0.80)' : 'rgba(255,255,255,0.90)';
   const glassBorder = dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)';
@@ -296,7 +301,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose} onDismiss={Platform.OS === 'ios' ? onDismiss : undefined} statusBarTranslucent>
+    <Modal visible transparent animationType="fade" onRequestClose={dismissOverlay} onDismiss={Platform.OS === 'ios' ? onDismiss : undefined} statusBarTranslucent>
       <View
         style={[styles.backdrop, pickerOpen && styles.backdropSheet, { backgroundColor: Platform.OS === 'android' ? (dark ? 'rgba(18,18,24,0.88)' : 'rgba(245,245,248,0.90)') : dark ? 'rgba(18,18,24,0.54)' : 'rgba(245,245,248,0.58)' }, !pickerOpen && {
           paddingTop: Math.max(18, insets.top + 12),
@@ -306,15 +311,12 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
         }]}
       >
         <GuardedBlurView androidParentSurface intensity={48} tint={dark ? 'dark' : 'light'} fallbackColor={dark ? 'rgba(18,18,24,0.78)' : 'rgba(245,245,248,0.82)'} />
-        {/* Backdrop is a sibling under the content, not its parent.
-            As a parent, the full area scroll view claimed outside
-            taps and the close press never fired. Content wrappers
-            are box-none so empty area taps reach this backdrop,
-            while the pill, menu and picker still claim their own. */}
+        {/* Catch modal margins and space above the expanded picker. Kept
+            outside controls so selecting an emoji never bubbles to Close. */}
         <FeedbackPressable
           feedback={false}
           accessibilityLabel="Close message options"
-          onPress={onClose}
+          onPress={dismissOverlay}
           style={StyleSheet.absoluteFill}
         />
         {pickerOpen ? (
@@ -330,7 +332,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
                 quick={quickReactions}
                 recent={recentReactions}
                 onQuickChange={handleQuickChange}
-                onSelect={emoji => { if (claimReaction()) handleReact(emoji); }}
+                onSelect={emoji => { if (claimAction()) handleReact(emoji); }}
                 onClose={() => setPickerOpen(false)}
               />
             ) : (
@@ -349,11 +351,24 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
           style={styles.contentScroll}
           contentContainerStyle={styles.contentScrollContent}
           showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps="always"
           bounces={false}
           overScrollMode="never"
         >
-        <Animated.View pointerEvents="box-none" style={[styles.content, { alignItems: align }, liftStyle]}>
+        {/* ScrollView owns a separate native content container. A backdrop
+            behind the scroll view cannot receive taps on its blank pixels.
+            Put a hit target beneath the actual controls in that container.
+            Pressable yields to the scroll responder on drags. */}
+        <FeedbackPressable
+          feedback={false}
+          accessible={false}
+          importantForAccessibility="no"
+          testID="message-options-scroll-backdrop"
+          hitSlop={0}
+          onPress={dismissOverlay}
+          style={StyleSheet.absoluteFill}
+        />
+        <Animated.View key={message.id} pointerEvents="box-none" style={[styles.content, { alignItems: align }, liftStyle]}>
           {!queued && <View style={[styles.reactionPill, { overflow: 'hidden', backgroundColor: pillBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#777777' }]}>
             <GuardedBlurView androidParentSurface intensity={60} tint={dark ? 'dark' : 'light'} fallbackColor={pillBackground} />
             {quickReactions.map((emoji, index) => (
@@ -364,7 +379,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
                   emojiStyle={styles.reactionEmoji}
                   onReact={handleReact}
                   onChargeChange={setChargingEmoji}
-                  claimReaction={claimReaction}
+                  claimReaction={claimAction}
                 />
               </EnterMotion>
             ))}
@@ -384,62 +399,62 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
           {!reactionsOnly && <View style={[styles.menu, { alignSelf: align, overflow: 'hidden', backgroundColor: menuBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#888888' }]}>
             <GuardedBlurView androidParentSurface intensity={65} tint={dark ? 'dark' : 'light'} fallbackColor={menuBackground} />
             {!queued && message.kind === 'video' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSaveVideo && (
-              <FeedbackPressable accessibilityLabel="Save video" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onSaveVideo(); onClose(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
+              <FeedbackPressable accessibilityLabel="Save video" onPress={() => { if (!claimAction()) return; void hapticStrongSelection(); onSaveVideo(); onClose(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
                 <Download size={25} color="#2D1E05" strokeWidth={2.4} />
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: '#2D1E05', fontWeight: '800' }]}>Save video</Text>
               </FeedbackPressable>
             )}
             {!queued && message.kind === 'image' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSavePhoto && (
-              <FeedbackPressable accessibilityLabel="Save photo" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onClose(); onSavePhoto(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
+              <FeedbackPressable accessibilityLabel="Save photo" onPress={() => { if (!claimAction()) return; void hapticStrongSelection(); onClose(); onSavePhoto(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
                 <Download size={25} color="#2D1E05" strokeWidth={2.4} />
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: '#2D1E05', fontWeight: '800' }]}>Save photo</Text>
               </FeedbackPressable>
             )}
             {!queued && message.kind === 'image' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSharePhoto && (
-              <FeedbackPressable accessibilityLabel="Share photo" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onClose(); onSharePhoto(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+              <FeedbackPressable accessibilityLabel="Share photo" onPress={() => { if (!claimAction()) return; void hapticStrongSelection(); onClose(); onSharePhoto(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <Share2 size={24} color={textColor} strokeWidth={2.1} />
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>Share photo</Text>
               </FeedbackPressable>
             )}
             {!queued && message.kind === 'image' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onCopyPhoto && (
-              <FeedbackPressable accessibilityLabel="Copy photo" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onClose(); onCopyPhoto(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+              <FeedbackPressable accessibilityLabel="Copy photo" onPress={() => { if (!claimAction()) return; void hapticStrongSelection(); onClose(); onCopyPhoto(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <Copy size={24} color={textColor} strokeWidth={2.1} />
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>Copy photo</Text>
               </FeedbackPressable>
             )}
             {!queued && !!linkUrl && onOpenLink && (
-              <FeedbackPressable accessibilityLabel="Open link" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onOpenLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+              <FeedbackPressable accessibilityLabel="Open link" onPress={() => { if (!claimAction()) return; void hapticStrongSelection(); onOpenLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <ExternalLink size={24} color={textColor} strokeWidth={2.1} />
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>Open link</Text>
               </FeedbackPressable>
             )}
             {!queued && !!linkUrl && onCopyLink && (
-              <FeedbackPressable accessibilityLabel="Copy link" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onCopyLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+              <FeedbackPressable accessibilityLabel="Copy link" onPress={() => { if (!claimAction()) return; void hapticStrongSelection(); onCopyLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <Copy size={24} color={textColor} strokeWidth={2.1} />
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>Copy link</Text>
               </FeedbackPressable>
             )}
             {!queued && !!linkUrl && onShareLink && (
-              <FeedbackPressable accessibilityLabel="Share link" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onShareLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+              <FeedbackPressable accessibilityLabel="Share link" onPress={() => { if (!claimAction()) return; void hapticStrongSelection(); onShareLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <Share2 size={24} color={textColor} strokeWidth={2.1} />
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>Share link</Text>
               </FeedbackPressable>
             )}
             {queued && onCancelSending && (
-              <FeedbackPressable accessibilityLabel="Cancel sending" onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onCancelSending(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
+              <FeedbackPressable accessibilityLabel="Cancel sending" onPress={() => { if (!claimAction()) return; void hapticButtonPress(); onCancelSending(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
                 <XCircle size={24} color="#FF5C73" strokeWidth={2.1} />
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: '#FF5C73' }]}>Cancel sending</Text>
               </FeedbackPressable>
             )}
-            {!queued && <FeedbackPressable accessibilityLabel="Reply" onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onReply(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+            {!queued && <FeedbackPressable accessibilityLabel="Reply" onPress={() => { if (!claimAction()) return; void hapticButtonPress(); onReply(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
               <Reply size={25} color={textColor} strokeWidth={2.1} />
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>Reply</Text>
             </FeedbackPressable>}
-            {!queued && <FeedbackPressable accessibilityLabel={pinned ? 'Unpin' : 'Pin'} onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onPin(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+            {!queued && <FeedbackPressable accessibilityLabel={pinned ? 'Unpin' : 'Pin'} onPress={() => { if (!claimAction()) return; void hapticButtonPress(); onPin(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
               {pinned ? <PinOff size={24} color={textColor} strokeWidth={2.1} /> : <Pin size={24} color={textColor} strokeWidth={2.1} />}
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>{pinned ? 'Unpin' : 'Pin'}</Text>
             </FeedbackPressable>}
-            {!queued && <FeedbackPressable accessibilityLabel={own ? 'Unsend' : 'Delete for me'} onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); if (own) onUnsend(); else onDeleteForMe(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
+            {!queued && <FeedbackPressable accessibilityLabel={own ? 'Unsend' : 'Delete for me'} onPress={() => { if (!claimAction()) return; void hapticButtonPress(); if (own) onUnsend(); else onDeleteForMe(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
               {own ? <RotateCcw size={24} color="#FF5C73" strokeWidth={2.1} /> : <Trash2 size={24} color="#FF5C73" strokeWidth={2.1} />}
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: '#FF5C73' }]}>{own ? 'Unsend' : 'Delete for me'}</Text>
             </FeedbackPressable>}

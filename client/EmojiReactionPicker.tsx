@@ -117,13 +117,13 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  const dragResponder = useRef(PanResponder.create({
+  const [dragResponder] = useState(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) => gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
     onPanResponderRelease: (_event, gesture) => {
       // A long drag or a short fast flick down both dismiss the sheet.
       if (gesture.dy > 64 || (gesture.dy > 24 && gesture.vy > 1.2)) onCloseRef.current();
     },
-  })).current;
+  }));
 
   const { rows, offsets, headerOffsets, headerCategories, categoryIndex } = useMemo<IndexedRows>(() => {
     const trimmed = query.trim();

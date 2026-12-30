@@ -90,7 +90,8 @@ async function readCache(strict = false): Promise<Cache> {
         continue;
       }
       const barcode = canonicalBarcode(entry.food.barcode);
-      const canonicalEntry: CacheEntry = { ...entry, food: { ...entry.food, barcode } };
+      const canonicalEntry: CacheEntry = entry.food.barcode === barcode
+        ? entry : { ...entry, food: { ...entry.food, barcode } };
       const canonicalKey = entry.corrected
         ? entry.accountId ? correctedCacheKey(barcode, entry.accountId) : key
         : normalCacheKey(barcode);
@@ -167,16 +168,20 @@ async function cacheBarcodeFoodNow(food: Food, corrected = false, accountId?: st
     return;
   }
   const normal = cache[normalCacheKey(barcode)];
-  const existingCorrected = cache[correctedCacheKey(barcode, accountId)];
+  const correctionKey = correctedCacheKey(barcode, accountId);
+  const existingCorrected = cache[correctionKey];
   if (usableCacheEntry(normal) && !normal.corrected && coreBarcodeFood(normal.food) === coreBarcodeFood(stored)) {
-    delete cache[correctedCacheKey(barcode, accountId)];
+    // Logging an unchanged public label does not create a personal override.
+    // Reverting a real override still has to persist the deletion.
+    if (!Object.prototype.hasOwnProperty.call(cache, correctionKey)) return;
+    delete cache[correctionKey];
     await writeCache(cache);
     return;
   }
   if (usableCacheEntry(existingCorrected) && coreBarcodeFood(existingCorrected.food) === coreBarcodeFood(stored)) {
     return;
   }
-  cache[correctedCacheKey(barcode, accountId)] = {
+  cache[correctionKey] = {
     food: stored,
     savedAt: Date.now(),
     corrected: true,

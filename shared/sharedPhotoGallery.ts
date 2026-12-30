@@ -8,10 +8,12 @@ export function appendSharedGalleryPhotos<T extends SharedGalleryPhoto>(
 ): T[] {
   const seen = new Set<string>();
   const items: T[] = [];
-  for (const row of [...existing, ...incoming]) {
-    if (row.roomId !== roomId || row.kind !== 'image' || row.deleted || row.queued || seen.has(row.id) || !available(row)) continue;
-    seen.add(row.id);
-    items.push(row);
+  for (const page of [existing, incoming]) {
+    for (const row of page) {
+      if (!row || row.roomId !== roomId || row.kind !== 'image' || row.deleted || row.queued || seen.has(row.id) || !available(row)) continue;
+      seen.add(row.id);
+      items.push(row);
+    }
   }
   return items;
 }
@@ -21,13 +23,8 @@ export function sharedGalleryCount(index: number, loaded: number, hasMore: boole
   return `${Math.max(1, index + 1)} of ${known}${hasMore && (total === undefined || total < loaded) ? '+' : ''}`;
 }
 
-// A repeated/missing cursor must not cause an infinite loop or silently
-// replace the already browsed photos. Let the viewer offer retry.
-export function nextSharedGalleryCursor(previous: string | null, next: string | null, hasMore: boolean): string | null {
-  if (!hasMore) return null;
-  if (!next || next === previous || !/^\d+:\d+$/.test(next)) throw new Error('Photo page did not advance. Tap next to retry.');
-  return next;
-}
+// Both gallery surfaces seek strictly older (timestamp, sequence) pairs.
+export { advanceRoomLibraryCursor as nextSharedGalleryCursor } from './roomLibraryPage';
 
 // A fast scroll can supersede many full-size media requests before the first
 // transfer ends. Keep at most one running and one latest pending per kind.

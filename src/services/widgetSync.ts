@@ -30,6 +30,8 @@ function loadNative(): OakawolWidgetNative | null {
   return nativeModule;
 }
 
+export const hasNativeWidget = () => loadNative() !== null;
+
 export function syncWidgetSnapshot(snapshot: WidgetSnapshot): boolean {
   const syncKey = widgetSnapshotSyncKey(snapshot);
   if (syncKey === lastSyncKey) return true;
