@@ -1085,6 +1085,29 @@ export function latchedHeavyChat(
   return { roomId, heavy: previous.heavy || computed };
 }
 
+// Heavy chat can switch from false to true after opening when a cold
+// history refresh brings in more images. Its performance policy must
+// not also resize every existing album. Freeze grid geometry at reveal,
+// while letting hidden opening measurement use the latest heavy mode.
+export interface AlbumGridOpeningMode {
+  roomId: string | null;
+  token: number;
+  safeMode: boolean;
+}
+
+export function albumGridModeForOpening(
+  previous: AlbumGridOpeningMode | null,
+  roomId: string | null,
+  token: number,
+  openingHidden: boolean,
+  heavy: boolean,
+): AlbumGridOpeningMode {
+  if (!previous || previous.roomId !== roomId || previous.token !== token || openingHidden) {
+    return { roomId, token, safeMode: heavy };
+  }
+  return previous;
+}
+
 // Two viewability sources feed one union and source order is
 // not display order. A tall row at the top can arrive through
 // the tall source after smaller rows below it arrived through
@@ -1287,6 +1310,10 @@ export function createMediaAppendFollower() {
   let remaining = 3;
   let lastRequested = -Infinity;
   return {
+    // A distinct incoming media part gets a small new correction budget,
+    // but an unacknowledged target from the same burst stays a high-water
+    // mark. An old native echo cannot make us reissue or reverse it.
+    renew() { remaining = 3; },
     hasBudget() { return remaining > 0; },
     take(contentHeight: number, layoutHeight: number, offsetY: number): number | null {
       if (!remaining) return null;

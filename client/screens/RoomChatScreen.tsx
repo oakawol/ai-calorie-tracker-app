@@ -108,7 +108,7 @@ import { compactLastSeenLabel, headerPresenceStatus, memberPresenceLabel, presen
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
 import { openingPositionAction } from '../../shared/chatOpeningPosition';
 import { roomVideoChatBadgeLabel, roomVideoChatSizeLabel } from '../../shared/roomVideoSave';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, composerFollowEndOffset, createBoundedComposerFollower, createMediaAppendFollower, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionQueryForDraft, topMentionSuggestions, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, buildChatDisplayOrder, sortChatViewableByDisplayOrder, filterDeletedChatSearchRows, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumGridModeForOpening, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, composerFollowEndOffset, createBoundedComposerFollower, createMediaAppendFollower, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionQueryForDraft, topMentionSuggestions, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, buildChatDisplayOrder, sortChatViewableByDisplayOrder, filterDeletedChatSearchRows, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type AlbumGridOpeningMode, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -2815,9 +2815,10 @@ export default function RoomChatScreen() {
   // that merges into a differently keyed row can still be
   // followed by identity in the render it lands.
   const heavyAnchorIdentityRef = useRef<string[]>([]);
-  // Heavy safe mode latches per open room, so album heights
-  // never flip when the image count crosses the threshold.
+  // Heavy performance mode may latch after reveal; album geometry
+  // freezes independently for that opening.
   // Handlers defined before the heavy memo read the ref.
+  const albumGridModeRef = useRef<AlbumGridOpeningMode | null>(null);
   const heavyLatchRef = useRef<HeavyChatLatch>({ roomId: null, heavy: false });
   const heavyChatRef = useRef(false);
   // Anchor taken in the render heavy latches on while scrolled
@@ -6104,7 +6105,7 @@ export default function RoomChatScreen() {
     });
   }, [messages, activeRoomId, handleDeletedMessage]);
 
-  // A photo send owns only its own measured layout settling window.
+  // A photo append owns only its own measured layout settling window.
   // Never let native anchor maintenance, composer following and delayed
   // media timers all move the same list. A finger/jump/room switch wins.
   const followMediaAppendViewport = useCallback(() => {
@@ -6358,13 +6359,24 @@ export default function RoomChatScreen() {
   useLayoutEffect(() => {
     const previous = prevFollowMessagesRef.current;
     const last = messages[messages.length - 1];
-    if (!activeRoomId || !last || last.userId !== meRef.current
-      || (last.kind !== 'image' && last.kind !== 'video')
+    if (!activeRoomId || !last || (last.kind !== 'image' && last.kind !== 'video')
       || previous.roomId !== activeRoomId || !chatListReady || openingHidden
-      || galleryJumpRef.current?.ready || !shouldFollowAppendedMessage(
-        previous.messages, messages, meRef.current,
-        trulyAtEndRef.current || composerFollowRoomRef.current === activeRoomId, chatDraggingRef.current,
-      )) return;
+      || galleryJumpRef.current?.ready || chatCoveredRef.current || showRoomSearchRef.current
+      || AppState.currentState !== 'active') return;
+    const own = last.userId === meRef.current;
+    const activeOwner = mediaAppendFollowRef.current;
+    // A burst of received album parts may arrive before the preceding native
+    // scroll echo reaches the true end. Only an existing, valid media-follow
+    // intent carries forward; neither a near-end reader nor a capped window
+    // may acquire a receive-side follow merely because another photo arrived.
+    const followingMedia = activeOwner?.roomId === activeRoomId
+      && activeOwner.token === openRoomTokenRef.current
+      && activeOwner.intent === manualJumpRequestRef.current;
+    if ((!own && heavyCappedRef.current) || !shouldFollowAppendedMessage(
+      previous.messages, messages, meRef.current,
+      trulyAtEndRef.current || composerFollowRoomRef.current === activeRoomId || followingMedia,
+      chatDraggingRef.current,
+    )) return;
     // A queued image already present in history is not another send,
     // even when the server confirmation changes its ordering.
     const known = previous.messages.some(item => item.userId === last.userId
@@ -6381,8 +6393,11 @@ export default function RoomChatScreen() {
     if (composerFollowFrameRef.current !== null) cancelAnimationFrame(composerFollowFrameRef.current);
     composerFollowFrameRef.current = null;
     androidComposerFollower.cancel();
+    const follower = !own && activeOwner && followingMedia
+      ? activeOwner.follower : createMediaAppendFollower();
+    follower.renew();
     const owner = { roomId: activeRoomId, token: openRoomTokenRef.current,
-      intent: manualJumpRequestRef.current, follower: createMediaAppendFollower() };
+      intent: manualJumpRequestRef.current, follower };
     mediaAppendFollowRef.current = owner;
     setMediaAppendFollowRoom(activeRoomId);
     // Timeout releases ownership only. It never issues a scroll.
@@ -6415,7 +6430,7 @@ export default function RoomChatScreen() {
     const previous = prevFollowMessagesRef.current;
     prevFollowMessagesRef.current = { roomId: activeRoomId, messages };
     const last = messages[messages.length - 1];
-    if (last?.userId === meRef.current && (last.kind === 'image' || last.kind === 'video')) return;
+    if (last?.kind === 'image' || last?.kind === 'video') return;
     const follow = previous.roomId === activeRoomId
       && shouldFollowAppendedMessage(
         previous.messages, messages, meRef.current,
@@ -9969,14 +9984,19 @@ export default function RoomChatScreen() {
         }
       }
     }
-    // Latched for the open room: crossing the threshold by an
-    // arrival or a delete must not resize every album grid
-    // between five and four tiles mid scroll.
+    // Heavy performance mode latches on once for this room.
+    // Album geometry below is separately frozen at reveal.
     const latch = latchedHeavyChat(heavyLatchRef.current, activeRoomId, computed);
     heavyLatchRef.current = latch;
     return latch.heavy;
   }, [activeRoomId, messages, roomImageCount, roomLargeAlbum]);
   heavyChatRef.current = heavyChat;
+  // A hydrated history or the tenth received image may latch heavy after
+  // the list has already been revealed. Keep the visible opening's album
+  // dimensions stable; use heavy grid geometry on the next opening.
+  const albumGridMode = albumGridModeForOpening(albumGridModeRef.current, activeRoomId, renderedOpeningToken, openingHidden, heavyChat);
+  albumGridModeRef.current = albumGridMode;
+  const albumGridSafeMode = albumGridMode.safeMode;
   // Heavy latching on while scrolled up in a light chat used
   // to slice the window to the newest rows in that render and
   // jump away from the row being read. Take the anchor from
@@ -10328,7 +10348,7 @@ export default function RoomChatScreen() {
             </View>
           ) : albumMessages ? (
             <View>
-              <AlbumBubble safeMode={heavyChat} roomId={room.id} messages={albumMessages} onOpen={openFullImageRef.current} onOpenVideo={openFullVideoRef.current} onLongPress={entry => { if (!entry.deleted) { void hapticTabSelect(); setActionFor(entry); } }} />
+              <AlbumBubble safeMode={albumGridSafeMode} roomId={room.id} messages={albumMessages} onOpen={openFullImageRef.current} onOpenVideo={openFullVideoRef.current} onLongPress={entry => { if (!entry.deleted) { void hapticTabSelect(); setActionFor(entry); } }} />
               {!!displayCaption && <View style={{ marginTop: 6, maxWidth: 264, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: premium?.background ?? (own ? dm.own : dm.other), borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={displayCaption} own={own} memberNames={memberNames} fontSize={chatFontSize} theme={activeTheme} /></View>}
             </View>
           ) : message.kind === 'image' ? (
@@ -10396,7 +10416,7 @@ export default function RoomChatScreen() {
     </View>
     </SlideInMessage>
   );
-  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, timestampColors, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, namesByUserId, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, roomSearch]);
+  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, timestampColors, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, namesByUserId, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, albumGridSafeMode, isLiveMessage, roomSearch]);
   const renderChatRowRef = useRef(renderChatRow);
   renderChatRowRef.current = renderChatRow;
   const hasRoomSearch = Boolean(roomSearch.trim());
@@ -10414,6 +10434,7 @@ export default function RoomChatScreen() {
       dm.other,
       chatFontSize,
       heavyChat ? 1 : 0,
+      albumGridSafeMode ? 1 : 0,
       showWallpaperPhoto ? 1 : 0,
       wallpaperContrast,
       hasPresetWallpaper ? 1 : 0,
@@ -10433,6 +10454,7 @@ export default function RoomChatScreen() {
       dm.other,
       chatFontSize,
       heavyChat,
+      albumGridSafeMode,
       showWallpaperPhoto,
       wallpaperContrast,
       hasPresetWallpaper,
