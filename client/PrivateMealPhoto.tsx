@@ -1,11 +1,11 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Animated, Text, View } from 'react-native';
 import FoodSprite from './FoodSprite';
 import FastImage from './FastImage';
 import { oracleDownloadFoodSpriteDataUri, oracleDownloadPhotoBytes } from '../src/lib/oracleAuth';
 import { cachedFoodImageUri, storeFoodImageDataUri } from '../src/lib/foodImageCache';
-import { activePrivatePhotoCacheAccount, cachedPrivatePhotoUriSync, loadCachedPrivatePhotoUri } from '../src/lib/privatePhotoCache';
+import { privatePhotoOwnerSnapshot, subscribePrivatePhotoOwner, cachedPrivatePhotoUriSync, loadCachedPrivatePhotoUri } from '../src/lib/privatePhotoCache';
 import type { Food } from '../shared/types';
 
 // Generated food images only. Private meal photos live in the account
@@ -24,13 +24,21 @@ function rememberSprite(key: string, uri: string): void {
   }
 }
 
+const noPhotoOwner = () => null;
+const skipOwnerSubscription = () => () => {};
+
 function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'image' | 'photoId' | 'generatedSpriteKey' | 'generatedImagePending' | 'category' | 'brand' | 'barcode'>; size?: number }) {
-  const remoteKey = food.photoId ? `photo:${food.photoId}` : food.generatedSpriteKey ? `sprite:${food.generatedSpriteKey}` : '';
+  const owner = useSyncExternalStore(
+    food.photoId ? subscribePrivatePhotoOwner : skipOwnerSubscription,
+    food.photoId ? privatePhotoOwnerSnapshot : noPhotoOwner,
+    noPhotoOwner,
+  );
+  const remoteKey = food.photoId ? `photo:${owner?.generation ?? 0}:${food.photoId}` : food.generatedSpriteKey ? `sprite:${food.generatedSpriteKey}` : '';
   // Synchronous disk lookup: a stored meal photo is on screen in the
   // first frame. The keyed state means a recycled row can never flash
   // the previous food photo while the new one loads.
   const syncUri = (): string | null => {
-    if (food.photoId) return cachedPrivatePhotoUriSync(food.photoId);
+    if (food.photoId) return owner?.account ? cachedPrivatePhotoUriSync(food.photoId, owner.account) : null;
     if (food.generatedSpriteKey) return spriteCache.get(remoteKey) ?? cachedFoodImageUri(food.generatedSpriteKey);
     return null;
   };
@@ -48,7 +56,7 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
       return;
     }
     const cached = food.photoId
-      ? cachedPrivatePhotoUriSync(food.photoId)
+      ? (owner?.account ? cachedPrivatePhotoUriSync(food.photoId, owner.account) : null)
       : spriteCache.get(remoteKey) ?? cachedFoodImageUri(food.generatedSpriteKey!);
     wasCachedRef.current = Boolean(cached);
     if (cached) {
@@ -59,13 +67,13 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
     }
     setState(current => (current.key === remoteKey && current.uri === null ? current : { key: remoteKey, uri: null }));
     if (food.photoId) {
-      const account = activePrivatePhotoCacheAccount();
+      const account = owner?.account;
       if (!account) return;
       // Download once into the account folder. Later opens, restarts
       // and offline diary reads use the stored file, no network.
       void loadCachedPrivatePhotoUri(food.photoId, () => oracleDownloadPhotoBytes(food.photoId!), account)
         .then(stored => {
-          if (active && activePrivatePhotoCacheAccount() === account) setState(current => (current.key === remoteKey && current.uri === stored ? current : { key: remoteKey, uri: stored }));
+          if (active && privatePhotoOwnerSnapshot() === owner) setState(current => (current.key === remoteKey && current.uri === stored ? current : { key: remoteKey, uri: stored }));
         })
         .catch(() => { if (active) setState(current => (current.key === remoteKey && current.uri === null ? current : { key: remoteKey, uri: null })); });
       return () => { active = false; };
@@ -86,7 +94,7 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
       if (active) setState(current => (current.key === remoteKey && current.uri === stored ? current : { key: remoteKey, uri: stored }));
     }).catch(() => { if (active) setState(current => (current.key === remoteKey && current.uri === null ? current : { key: remoteKey, uri: null })); });
     return () => { active = false; };
-  }, [remoteKey, food.photoId, food.generatedSpriteKey]);
+  }, [remoteKey, food.photoId, food.generatedSpriteKey, owner]);
   const source = uri ?? (!food.photoId && !food.generatedSpriteKey ? food.image : undefined);
   if (!source) {
     if (food.generatedImagePending && !food.photoId && !food.image) {
@@ -100,6 +108,7 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
   return (
     <Animated.View style={{ width: size, height: size, borderRadius: 11, overflow: 'hidden', opacity, transform: [{ scale: revealScale }] }}>
       <FastImage
+        key={remoteKey || undefined}
         uri={source}
         onLoad={() => {
           if (food.generatedSpriteKey && !food.photoId && !wasCachedRef.current) {

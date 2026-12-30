@@ -35,6 +35,15 @@ const MEMORY_DATA_LIMIT = 8_000_000;
 let memoryDataSize = 0;
 
 let activeAccountId: string | null = null;
+// Session identity (not just the account ID) also changes on logout + relogin.
+let ownerSnapshot = { account: activeAccountId as string | null, generation: 0 };
+const ownerListeners = new Set<() => void>();
+export function privatePhotoOwnerSnapshot() { return ownerSnapshot; }
+export function subscribePrivatePhotoOwner(listener: () => void): () => void {
+  ownerListeners.add(listener);
+  return () => { ownerListeners.delete(listener); };
+}
+
 const memory = new Map<string, string>();
 // Keys whose file was already confirmed on disk this session. Diary
 // rows used to stat the file on every render. Now a file is verified
@@ -107,6 +116,8 @@ export function setActivePrivatePhotoCacheAccount(accountId: string | null): voi
   if (activeAccountId === next) return;
   if (activeAccountId) cancelAccountDownloads(activeAccountId);
   activeAccountId = next;
+  ownerSnapshot = { account: next, generation: ownerSnapshot.generation + 1 };
+  for (const notify of ownerListeners) notify();
 }
 
 export function activePrivatePhotoCacheAccount(): string | null {
@@ -470,5 +481,5 @@ export function clearPrivatePhotoCache(accountId: string | null | undefined): vo
   } catch {
     // Best effort. The active account rule still blocks every read.
   }
-  if (activeAccountId === accountId) activeAccountId = null;
+  if (activeAccountId === accountId) setActivePrivatePhotoCacheAccount(null);
 }

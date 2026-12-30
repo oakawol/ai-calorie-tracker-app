@@ -13,6 +13,7 @@ export function IntelligenceSettings({ embedded = false }: { embedded?: boolean 
   ownerRef.current = owner;
   const previousOwnerRef = useRef(owner);
   const runGenerationRef = useRef(0);
+  const settingsRevision = useRef(0);
   const activeRunRef = useRef<object | null>(null);
   useEffect(() => () => { activeRunRef.current = null; }, []);
   const [mode, setMode] = useState<ScannerMode>('proxy');
@@ -59,8 +60,9 @@ export function IntelligenceSettings({ embedded = false }: { embedded?: boolean 
   useFocusEffect(useCallback(() => {
     let live = true;
     const ownerAtStart = owner;
+    const revisionAtStart = settingsRevision.current;
     void getScannerSettings().then(settings => {
-      if (!live || ownerRef.current !== ownerAtStart) return;
+      if (!live || ownerRef.current !== ownerAtStart || revisionAtStart !== settingsRevision.current) return;
       // Read the draft at resolve time, not focus time, so typing
       // while this load is in flight is preserved too. Keys stay
       // untouched here, which keeps an unsaved key draft alive.
@@ -109,8 +111,8 @@ export function IntelligenceSettings({ embedded = false }: { embedded?: boolean 
       <TextInput accessibilityLabel="OpenAI compatible API key" secureTextEntry autoCapitalize="none" autoCorrect={false} style={s.input} placeholderTextColor={C.muted} selectionColor={C.coral} cursorColor={C.coral} value={openAiKey} onChangeText={setOpenAiKey} editable={!busy} />
     </View>}
     {mode === 'openai' && <Button title="Test text connection" secondary disabled={busy} onPress={() => void run(() => testOpenAiConnection({ key: openAiKey, baseUrl, model }), OPENAI_TEST_SUCCESS)} />}
-    <Button title="Save scanner settings" disabled={busy} onPress={() => void run(async (isCurrent) => { await saveScannerSettings(mode, mode === 'byok' ? key : '', mode === 'openai' ? { key: openAiKey, baseUrl, model } : undefined); if (!isCurrent()) return; if (mode === 'byok') setKey(''); if (mode === 'openai') setOpenAiKey(''); dirtyRef.current.mode = false; if (mode === 'openai') { dirtyRef.current.baseUrl = false; dirtyRef.current.model = false; } const saved = await getScannerSettings(); if (!isCurrent()) return; setSavedMode(saved.mode); setHasKey(saved.hasApiKey); setHasOpenAiKey(saved.hasOpenAiKey); if (mode === 'openai') { setBaseUrl(saved.openAiBaseUrl); setModel(saved.openAiModel); } }, 'Scanner settings saved.')} />
-    {hasKey && <Button title="Remove Gemini key" secondary disabled={busy} onPress={() => void run(async (isCurrent) => { const wasSavedMode = savedMode === 'byok'; await clearScannerApiKey(); if (!isCurrent()) return; setKey(''); setHasKey(false); if (wasSavedMode) { setSavedMode('proxy'); if (mode === 'byok') { dirtyRef.current.mode = false; setMode('proxy'); } } const saved = await getScannerSettings().catch(() => null); if (!isCurrent() || !saved) return; setSavedMode(saved.mode); setHasKey(saved.hasApiKey); setHasOpenAiKey(saved.hasOpenAiKey); }, 'Gemini key removed.')} />}
-    {hasOpenAiKey && <Button title="Remove OpenAI compatible key" secondary disabled={busy} onPress={() => void run(async (isCurrent) => { const wasSavedMode = savedMode === 'openai'; await clearOpenAiKey(); if (!isCurrent()) return; setOpenAiKey(''); setHasOpenAiKey(false); if (wasSavedMode) { setSavedMode('proxy'); if (mode === 'openai') { dirtyRef.current.mode = false; setMode('proxy'); } } const saved = await getScannerSettings().catch(() => null); if (!isCurrent() || !saved) return; setSavedMode(saved.mode); setHasKey(saved.hasApiKey); setHasOpenAiKey(saved.hasOpenAiKey); }, 'OpenAI compatible key removed.')} />}
+    <Button title="Save scanner settings" disabled={busy} onPress={() => void run(async (isCurrent) => { await saveScannerSettings(mode, mode === 'byok' ? key : '', mode === 'openai' ? { key: openAiKey, baseUrl, model } : undefined); if (!isCurrent()) return; settingsRevision.current++; if (mode === 'byok') setKey(''); if (mode === 'openai') setOpenAiKey(''); dirtyRef.current.mode = false; if (mode === 'openai') { dirtyRef.current.baseUrl = false; dirtyRef.current.model = false; } const saved = await getScannerSettings(); if (!isCurrent()) return; setSavedMode(saved.mode); setHasKey(saved.hasApiKey); setHasOpenAiKey(saved.hasOpenAiKey); if (mode === 'openai') { setBaseUrl(saved.openAiBaseUrl); setModel(saved.openAiModel); } }, 'Scanner settings saved.')} />
+    {hasKey && <Button title="Remove Gemini key" secondary disabled={busy} onPress={() => void run(async (isCurrent) => { const wasSavedMode = savedMode === 'byok'; await clearScannerApiKey(); if (!isCurrent()) return; settingsRevision.current++; setKey(''); setHasKey(false); if (wasSavedMode) { setSavedMode('proxy'); if (mode === 'byok') { dirtyRef.current.mode = false; setMode('proxy'); } } const saved = await getScannerSettings().catch(() => null); if (!isCurrent() || !saved) return; setSavedMode(saved.mode); setHasKey(saved.hasApiKey); setHasOpenAiKey(saved.hasOpenAiKey); }, 'Gemini key removed.')} />}
+    {hasOpenAiKey && <Button title="Remove OpenAI compatible key" secondary disabled={busy} onPress={() => void run(async (isCurrent) => { const wasSavedMode = savedMode === 'openai'; await clearOpenAiKey(); if (!isCurrent()) return; settingsRevision.current++; setOpenAiKey(''); setHasOpenAiKey(false); if (wasSavedMode) { setSavedMode('proxy'); if (mode === 'openai') { dirtyRef.current.mode = false; setMode('proxy'); } } const saved = await getScannerSettings().catch(() => null); if (!isCurrent() || !saved) return; setSavedMode(saved.mode); setHasKey(saved.hasApiKey); setHasOpenAiKey(saved.hasOpenAiKey); }, 'OpenAI compatible key removed.')} />}
     </Wrapper>{!!message && <Text accessibilityRole="alert" style={[s.sub, { color: C.text }]}>{message}</Text>}</>;
 }

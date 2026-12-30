@@ -105,12 +105,16 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
   const avgProtein = weeklyAverage(totals.protein, loggedDays.length);
   const fiberGoal = resolveFiberGoalG(n.profile, n.baseGoals);
   const waterGoal = resolveWaterGoalMl(n.profile, n.baseGoals);
-  const loggedGoalCalories = loggedDays.length
-    ? Math.round(loggedDays.reduce((sum, date) => sum + n.goalsForDate(date).calories, 0) / loggedDays.length)
-    : n.goals.calories;
-  const loggedGoalProtein = loggedDays.length
-    ? Math.round(loggedDays.reduce((sum, date) => sum + n.goalsForDate(date).protein, 0) / loggedDays.length)
-    : n.goals.protein;
+  // Resolve only logged dates. Summary, trends and feedback edits share the result;
+  // unlogged bars never need a goal to draw their fixed minimum height.
+  const { goalsForDate } = n;
+  const loggedGoalsByDay = useMemo(() => new Map(loggedDays.map(date => [date, goalsForDate(date)])), [loggedDays, goalsForDate]);
+  const { calories: loggedGoalCalories, protein: loggedGoalProtein } = useMemo(() => {
+    if (!loggedGoalsByDay.size) return { calories: n.goals.calories, protein: n.goals.protein };
+    let calories = 0, protein = 0;
+    for (const goal of loggedGoalsByDay.values()) { calories += goal.calories; protein += goal.protein; }
+    return { calories: Math.round(calories / loggedGoalsByDay.size), protein: Math.round(protein / loggedGoalsByDay.size) };
+  }, [loggedGoalsByDay, n.goals.calories, n.goals.protein]);
   const completedWeekDays = useMemo(
     () => days.filter((date) => date < today && n.completedDays.includes(date)),
     [days, n.completedDays, today],
@@ -139,13 +143,22 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
   const weekWaterFloor = useMemo(() => weeklyWaterIsFloor({
     dates: days, today, waterLogs: weekWaterLogs, entriesByDate: weekLogsByDate,
   }), [days, today, weekLogsByDate, weekWaterLogs]);
-  const sortedWeights = useMemo(() => n.weights
-    .filter((item) => item.date <= today && isValidWeightKg(item.weight))
-    .sort((a, b) => a.date.localeCompare(b.date)), [n.weights, today]);
+  const weightBounds = useMemo(() => {
+    let firstDate: string | undefined, lastDate: string | undefined;
+    let first: number | undefined, last: number | undefined;
+    for (const record of n.weights) {
+      const date = record.date, weight = record.weight;
+      if (!(date <= today) || !isValidWeightKg(weight)) continue;
+      // Match the stable date sort: first record wins earliest ties; last wins latest ties.
+      if (firstDate === undefined || date.localeCompare(firstDate) < 0) { firstDate = date; first = weight; }
+      if (lastDate === undefined || date.localeCompare(lastDate) >= 0) { lastDate = date; last = weight; }
+    }
+    return { first, last };
+  }, [n.weights, today]);
   const goalWeight = n.profile.targetWeight;
-  const latestWeight = sortedWeights.at(-1)?.weight
+  const latestWeight = weightBounds.last
     ?? (isValidWeightKg(n.profile.weight) ? n.profile.weight : isValidWeightKg(goalWeight) ? goalWeight : 0);
-  const startWeight = isValidWeightKg(n.profile.startWeight) ? n.profile.startWeight : sortedWeights[0]?.weight ?? latestWeight;
+  const startWeight = isValidWeightKg(n.profile.startWeight) ? n.profile.startWeight : weightBounds.first ?? latestWeight;
   const journeyPercent = Math.round(journeyProgress(startWeight, latestWeight, goalWeight, n.profile.goal) * 100);
   const maintenance = useMemo(() => {
     try { return calculateTdee(n.profile); } catch { return null; }
@@ -286,11 +299,11 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
   );
   const dayMacrosByDate = useMemo(() => new Map(dayMacros.map((item) => [item.date, item])), [dayMacros]);
   const heatRows = useMemo<{ label: string; atLeast: boolean; ratio: (date: string) => number | null }[]>(() => [
-    { label: 'Calories', atLeast: false, ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = n.goalsForDate(date).calories; return day?.logged && goal > 0 ? day.macros.calories / goal : null; } },
-    { label: 'Protein', atLeast: true, ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = n.goalsForDate(date).protein; return day?.logged && goal > 0 ? day.macros.protein / goal : null; } },
+    { label: 'Calories', atLeast: false, ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = loggedGoalsByDay.get(date)?.calories ?? 0; return day?.logged && goal > 0 ? day.macros.calories / goal : null; } },
+    { label: 'Protein', atLeast: true, ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = loggedGoalsByDay.get(date)?.protein ?? 0; return day?.logged && goal > 0 ? day.macros.protein / goal : null; } },
     { label: 'Steps', atLeast: true, ratio: (date) => { const goal = n.profile.dailyStepsGoal ?? 8000; return typeof stepsByDay[date] === 'number' && goal > 0 ? stepsByDay[date]! / goal : null; } },
     { label: 'Water', atLeast: true, ratio: (date) => { const water = waterByDay[date] ?? 0; const known = water > 0 || (date <= today && waterDayIsKnown(weekWaterLogs, weekLogsByDate.get(date) ?? [], date)); return known && waterGoal > 0 ? water / waterGoal : null; } },
-  ], [dayMacrosByDate, n.goalsForDate, n.profile.dailyStepsGoal, stepsByDay, today, waterByDay, waterGoal, weekLogsByDate, weekWaterLogs]);
+  ], [dayMacrosByDate, loggedGoalsByDay, n.profile.dailyStepsGoal, stepsByDay, today, waterByDay, waterGoal, weekLogsByDate, weekWaterLogs]);
   const heatColor = (ratio: number | null, atLeast: boolean) => {
     const tone = weeklyTrendTone(ratio, atLeast);
     return {
@@ -507,7 +520,7 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
               {dayMacros.map((day) => (
                 <View key={day.date} style={{ flex: 1, alignItems: 'center', gap: 6 }}>
                   <Text style={[s.sub, { fontSize: 10 }]}>{day.logged ? Math.round(day.macros.calories) : 'No log'}</Text>
-                  <View style={{ width: '100%', height: Math.max(5, Math.min(105, (day.macros.calories / Math.max(1, n.goalsForDate(day.date).calories)) * 95)), borderRadius: 6, backgroundColor: day.logged ? C.coral : C.cardInner }} />
+                  <View style={{ width: '100%', height: Math.max(5, Math.min(105, (day.macros.calories / Math.max(1, loggedGoalsByDay.get(day.date)?.calories ?? 1)) * 95)), borderRadius: 6, backgroundColor: day.logged ? C.coral : C.cardInner }} />
                   <Text style={[s.sub, { fontSize: 10 }]}>{day.date.slice(5)}</Text>
                 </View>
               ))}

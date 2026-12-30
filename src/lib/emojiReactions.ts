@@ -84,10 +84,10 @@ function normalizeSearchText(value: string): string {
 }
 
 // Precomputed once: searching runs on every keystroke over the full dataset.
+const CATEGORY_WORDS = EMOJI_CATEGORIES.map(category => normalizeSearchText(category).split(' '));
 const SEARCH_INDEX = EMOJI_DATA.map((entry, index) => {
   const name = normalizeSearchText(entry[1]);
-  const category = normalizeSearchText(EMOJI_CATEGORIES[entry[2]] ?? '');
-  return { entry, index, name, words: name.split(' '), categoryWords: category.split(' ') };
+  return { entry, index, name, words: name.split(' '), categoryWords: CATEGORY_WORDS[entry[2]] ?? [] };
 });
 
 function optionScore(option: string, name: string, words: string[]): number {
@@ -117,7 +117,7 @@ export function searchEmojis(query: string): EmojiEntry[] {
   const tokens = normalized.split(' ');
   const expanded = tokens.map(token => [
     { option: token, alias: false },
-    ...(ALIASES[token] ?? []).map(option => ({ option: normalizeSearchText(option), alias: true })),
+    ...(Object.prototype.hasOwnProperty.call(ALIASES, token) ? ALIASES[token]! : []).map(option => ({ option: normalizeSearchText(option), alias: true })),
   ]);
   const scored: { entry: EmojiEntry; score: number; index: number }[] = [];
   for (const item of SEARCH_INDEX) {

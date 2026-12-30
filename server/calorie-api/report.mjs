@@ -374,7 +374,7 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
     fiber: reportFiberGoalG(rawProfile, rawGoals),
     waterMl: pos(rawGoals.waterMl) || undefined,
   };
-  const logs = objectRows(diary.logs).filter(l => inRange(l.date, range));
+  let mealCount = 0;
   const dates = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(`${range.start}T00:00:00Z`);
     d.setUTCDate(d.getUTCDate() + i);
@@ -426,20 +426,25 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
   // can retry a transient file error, but each report reads at most once.
   let reportCatalogue;
   const getCatalogue = () => reportCatalogue ??= reportMicroCatalogue();
-  for (const log of logs) {
-    const m = isObject(log.macros) ? log.macros : {};
-    const day = byDate.get(log.date);
+  for (const log of Array.isArray(diary.logs) ? diary.logs : []) {
+    if (!isObject(log)) continue;
+    const date = log.date;
+    if (!inRange(date, range)) continue;
+    mealCount++;
+    const macros = log.macros;
+    const m = isObject(macros) ? macros : {};
+    const day = byDate.get(date);
     if (day) {
       day.calories += pos(m.calories); day.protein += pos(m.protein);
       day.carbs += pos(m.carbs); day.fat += pos(m.fat); day.meals += 1;
       // Food water counts toward hydration exactly like the app.
       // An absent value is unknown, never a known zero, so coverage
       // is tracked beside the sum.
-      const knownFoodWater = (typeof log.waterMl === 'number' || typeof log.waterMl === 'string')
-        && String(log.waterMl).trim() !== '' && Number.isFinite(Number(log.waterMl))
-        && Number(log.waterMl) >= 0;
-      if (knownFoodWater) {
-        day.foodWaterMl += Number(log.waterMl);
+      const water = log.waterMl;
+      const amount = (typeof water === 'number' || typeof water === 'string')
+        && String(water).trim() !== '' ? Number(water) : NaN;
+      if (Number.isFinite(amount) && amount >= 0) {
+        day.foodWaterMl += amount;
         day.foodWaterKnownMeals += 1;
       }
     }
@@ -477,8 +482,8 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
   // known part to zero: 199 of 200 logs is 99.5 percent, one
   // known log in a thousand is 0.1 percent, and both stay
   // partial floors instead of exact totals.
-  const coverageRawFor = key => logs.length
-    ? Math.min(1, Math.max(0, (microCoverageTotals[key] || 0) / logs.length)) : 0;
+  const coverageRawFor = key => mealCount
+    ? Math.min(1, Math.max(0, (microCoverageTotals[key] || 0) / mealCount)) : 0;
   const coveragePctFor = key => {
     const raw = coverageRawFor(key);
     if (raw <= 0) return 0;
@@ -508,9 +513,9 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
   const fiberCoveragePct = coveragePctFor('fiber_g');
   const fiberPartial = coverageRawFor('fiber_g') > 0 && coverageRawFor('fiber_g') < 1;
   const foodWaterKnownMeals = sum('foodWaterKnownMeals');
-  const foodWaterCoveragePct = logs.length
+  const foodWaterCoveragePct = mealCount
     ? Math.min(99.9, Math.max(foodWaterKnownMeals ? 0.1 : 0,
-      Math.round((foodWaterKnownMeals / logs.length) * 1000) / 10))
+      Math.round((foodWaterKnownMeals / mealCount) * 1000) / 10))
     : 0;
   const totals = {
     calories: Math.round(sum('calories')), protein: Math.round(sum('protein')),
@@ -520,7 +525,7 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
     waterMl: Math.round(sum('waterMl')), foodWaterMl: Math.round(sum('foodWaterMl')),
     hydrationMl: Math.round(sum('waterMl') + sum('foodWaterMl')),
     hydrationIsFloor: days.some(day => day.hydrationIsFloor),
-    foodWaterCoveragePct: foodWaterKnownMeals === logs.length && logs.length
+    foodWaterCoveragePct: foodWaterKnownMeals === mealCount && mealCount
       ? 100 : foodWaterCoveragePct,
     foodWaterKnownMeals,
   };
@@ -550,7 +555,7 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
   return {
     range, profile, goals,
     name: typeof profile.displayName === 'string' && profile.displayName.trim() ? profile.displayName.trim().slice(0, 80) : 'Friend',
-    loggedDays: logged.length, meals: logs.length, days, totals,
+    loggedDays: logged.length, meals: mealCount, days, totals,
     average: {
       calories: Math.round(avgLogged('calories')), protein: Math.round(avgLogged('protein')),
       carbs: Math.round(avgLogged('carbs')), fat: Math.round(avgLogged('fat')),
@@ -567,7 +572,7 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
     allWeights, weekWeights,
     weightChangeKg: weekWeights.length >= 2
       ? Math.round((weekWeights.at(-1).weight - weekWeights[0].weight) * 10) / 10 : null,
-    micros, microRows, microMatched, microTotalEntries: logs.length, microCoveragePct,
+    micros, microRows, microMatched, microTotalEntries: mealCount, microCoveragePct,
     fiberCoveragePct, fiberPartial,
     categories: {
       bone: category(['vitamin_d_mcg', 'vitamin_k_mcg', 'magnesium_mg', 'calcium_mg', 'zinc_mg']),
@@ -625,15 +630,28 @@ const esc = text => String(text ?? '')
   .replace(/[×]/g, 'x').replace(/[·•]/g, ' ').replace(/[–—]/g, ' ')
   .replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
   .replace(/[^\x20-\x7E]/g, '');
-const fmt = (v, digits = 0) => Number(v || 0).toLocaleString('en-IN', {
-  minimumFractionDigits: digits, maximumFractionDigits: digits,
-});
+// Lazily reuse the five fixed PDF formatters rather than reconstruct
+// locale formatters for every label on every PDF. No work at server start.
+let pdfIntegerFormatter;
+let pdfDecimalFormatter;
+let pdfTwoDecimalFormatter;
+let pdfDateFormatter;
+let pdfDayFormatter;
+const fmt = (v, digits = 0) => {
+  const amount = Number(v || 0);
+  if (digits === 0) return (pdfIntegerFormatter ??= new Intl.NumberFormat('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })).format(amount);
+  if (digits === 1) return (pdfDecimalFormatter ??= new Intl.NumberFormat('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })).format(amount);
+  if (digits === 2) return (pdfTwoDecimalFormatter ??= new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })).format(amount);
+  return amount.toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+};
 const prettyDate = iso => {
   const d = new Date(`${iso}T00:00:00Z`);
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  return Number.isNaN(d.getTime()) ? 'Invalid Date' : (pdfDateFormatter ??= new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })).format(d);
 };
-const dayLabel = iso => new Date(`${iso}T00:00:00Z`)
-  .toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' });
+const dayLabel = iso => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? 'Invalid Date' : (pdfDayFormatter ??= new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'UTC' })).format(d);
+};
 
 class Canvas {
   constructor() { this.ops = []; }
