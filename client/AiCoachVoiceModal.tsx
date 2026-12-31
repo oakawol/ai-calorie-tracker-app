@@ -1,5 +1,5 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo, Alert, Animated, AppState, Easing, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable,
   Share, Text, TextInput, useWindowDimensions, View,
@@ -83,6 +83,23 @@ const VOICES = [
   { label: 'Calm', value: 'Charon' },
 ] as const;
 const voiceSettingsKey = (accountId?: string) => `oakawol.coachVoice.v1.${sha256(accountId || 'guest').slice(0, 24)}`;
+// Keep at most one in-flight store write and one desired value per account.
+// Immediate reopen uses the latest choice, even before the first write settles.
+const pendingVoiceSettings = new Map<string, { latest: string }>();
+function persistVoiceSettings(key: string, value: string) {
+  const pending = pendingVoiceSettings.get(key);
+  if (pending) { pending.latest = value; return; }
+  const lane = { latest: value };
+  pendingVoiceSettings.set(key, lane);
+  void (async () => {
+    for (;;) {
+      const snapshot = lane.latest;
+      try { await AsyncStorage.setItem(key, snapshot); } catch { /* optional */ }
+      if (lane.latest === snapshot) break;
+    }
+    pendingVoiceSettings.delete(key);
+  })();
+}
 const LANGUAGES = [
   { label: 'Auto', value: 'auto' },
   { label: 'Hindi', value: 'hindi' },
@@ -200,7 +217,8 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   const lastActionAtRef = useRef(0);
   const typedActionKeyRef = useRef('');
   const startRunRef = useRef<{ promise: Promise<void>; generation: number } | null>(null);
-  const lifecycleBusyRef = useRef(false);
+  const lifecycleBusyRef = useRef<number | null>(null);
+  const sharingOpeningRef = useRef<number | null>(null);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const focusedRef = useRef(focused);
@@ -228,11 +246,19 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
 
 
   useEffect(() => {
-    let alive = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then(value => { if (alive) setReducedMotion(value); });
-    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReducedMotion);
-    return () => { alive = false; subscription.remove(); };
-  }, []);
+    if (!visible || !focused) return;
+    let current = true;
+    let changed = false;
+    // A native setting change can arrive before the initial snapshot resolves.
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
+      changed = true;
+      if (current) setReducedMotion(value);
+    });
+    void AccessibilityInfo.isReduceMotionEnabled().then(value => {
+      if (current && !changed) setReducedMotion(value);
+    }).catch(() => undefined);
+    return () => { current = false; subscription.remove(); };
+  }, [visible, focused]);
 
   useEffect(() => { stateRef.current = state; }, [state]);
 
@@ -1013,7 +1039,9 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     void (async () => {
       try {
         // Preferences are optional. A stalled native store must not prevent a call opening.
-        const raw = await runUntilInterrupted(() => AsyncStorage.getItem(voiceSettingsKey(accountId)), 2000, preferencesRead.signal);
+        const key = voiceSettingsKey(accountId);
+        const raw = pendingVoiceSettings.get(key)?.latest
+          ?? await runUntilInterrupted(() => AsyncStorage.getItem(key), 2000, preferencesRead.signal);
         if (cancelled || openingGeneration !== startGenerationRef.current || !canRunVoice()) return;
         const saved = raw ? JSON.parse(raw) as { voiceName?: string; language?: string } : null;
         if (saved?.voiceName && VOICES.some(item => item.value === saved.voiceName)) {
@@ -1069,11 +1097,12 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   }, [finishClose, stopNative]);
 
   useEffect(() => {
+    if (!visible) return;
     const sub = AppState.addEventListener('change', value => {
       if (value === 'background') interruptVoice();
     });
     return () => sub.remove();
-  }, [interruptVoice]);
+  }, [interruptVoice, visible]);
   useEffect(() => {
     if (visible && !focused) interruptVoice();
   }, [focused, visible, interruptVoice]);
@@ -1244,7 +1273,11 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   };
 
   const shareTranscript = async () => {
-    setPlusOpen(false);
+    const opening = photoOpeningRef.current;
+    const currentOpening = () => visibleRef.current && focusedRef.current && !manualCloseRef.current
+      && photoOpeningRef.current === opening;
+    if (!currentOpening() || sharingOpeningRef.current === opening) return;
+    sharingOpeningRef.current = opening;
     const liveCaption = captionRef.current;
     const text = transcriptRef.current.length
       ? transcriptRef.current.join('\n')
@@ -1252,20 +1285,22 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     try {
       await Share.share({ message: text });
     } catch {
-      Alert.alert('Could not share transcript', 'Please try again.');
+      if (currentOpening()) Alert.alert('Could not share transcript', 'Please try again.');
+    } finally {
+      if (sharingOpeningRef.current === opening) sharingOpeningRef.current = null;
     }
   };
 
   const retry = async () => {
-    if (lifecycleBusyRef.current || !visibleRef.current || !focusedRef.current || AppState.currentState !== 'active') return;
-    lifecycleBusyRef.current = true;
     const openingAtTap = photoOpeningRef.current;
+    if (lifecycleBusyRef.current === openingAtTap || manualCloseRef.current || !visibleRef.current || !focusedRef.current || AppState.currentState !== 'active') return;
+    lifecycleBusyRef.current = openingAtTap;
     const ownerAtTap = accountRef.current;
     try {
       // Queue behind a startup still running instead of tearing its
       // native engine down mid initialize and starting a second one.
       await startRunRef.current?.promise.catch(() => undefined);
-      if (!visibleRef.current || !focusedRef.current || AppState.currentState !== 'active'
+      if (manualCloseRef.current || !visibleRef.current || !focusedRef.current || AppState.currentState !== 'active'
         || photoOpeningRef.current !== openingAtTap || accountRef.current !== ownerAtTap) return;
       interruptedRef.current = false;
       startGenerationRef.current += 1;
@@ -1275,7 +1310,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
       stopNative();
       await runStart();
     } finally {
-      lifecycleBusyRef.current = false;
+      if (lifecycleBusyRef.current === openingAtTap) lifecycleBusyRef.current = null;
     }
   };
 
@@ -1285,7 +1320,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     const openingAtStart = photoOpeningRef.current;
     const currentOpening = () => canRunVoice() && !manualCloseRef.current
       && accountRef.current === accountAtStart && photoOpeningRef.current === openingAtStart;
-    await AsyncStorage.setItem(voiceSettingsKey(accountId), JSON.stringify({ voiceName, language })).catch(() => undefined);
+    persistVoiceSettings(voiceSettingsKey(accountAtStart), JSON.stringify({ voiceName, language }));
     // Queue only behind this opening's startup, not a reopened call.
     if (!currentOpening()) return;
     await startRunRef.current?.promise.catch(() => undefined);
@@ -1325,23 +1360,26 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   };
 
   const applySettings = async () => {
-    if (lifecycleBusyRef.current) return;
-    lifecycleBusyRef.current = true;
+    const openingAtTap = photoOpeningRef.current;
+    if (lifecycleBusyRef.current === openingAtTap || !canRunVoice()) return;
+    lifecycleBusyRef.current = openingAtTap;
     try {
       await applySettingsOnce();
     } finally {
-      lifecycleBusyRef.current = false;
+      if (lifecycleBusyRef.current === openingAtTap) lifecycleBusyRef.current = null;
     }
   };
 
-  const waveformBars = useMemo(
-    () => [0.35, 0.72, 0.48, 0.95, 0.58, 0.82, 0.42, 0.9, 0.55, 0.76, 0.4].map(base => volume.interpolate({
+  // Coach mounts this modal even when hidden. Allocate the native waveform
+  // graph once, on its first visible visit rather than on every Coach mount.
+  const waveformRef = useRef<Animated.AnimatedInterpolation<number>[] | null>(null);
+  if (visible && focused && waveformRef.current === null) {
+    waveformRef.current = [0.35, 0.72, 0.48, 0.95, 0.58, 0.82, 0.42, 0.9, 0.55, 0.76, 0.4].map(base => volume.interpolate({
       inputRange: [0, 1],
       outputRange: [base * 0.45, base * 1.45],
       extrapolate: 'clamp',
-    })),
-    [volume],
-  );
+    }));
+  }
   const surface = dark ? '#1C1C1E' : '#F2F2F7';
   const surfaceText = dark ? '#FFFFFF' : '#111111';
   const mutedText = dark ? 'rgba(255,255,255,0.62)' : 'rgba(0,0,0,0.55)';
@@ -1401,7 +1439,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
           </View>
 
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ height: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginBottom: 8 }}>
-            {waveformBars.map((scaleY, index) => (
+            {waveformRef.current?.map((scaleY, index) => (
               <Animated.View key={index} style={{ width: 6, height: 28, borderRadius: 3, backgroundColor: index % 2 ? '#EC4899' : '#FACC15', transform: [{ scaleY }] }} />
             ))}
           </View>
@@ -1542,7 +1580,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
                 { label: 'Ask AI Coach', icon: Send, action: () => { setPlusOpen(false); setAskOpen(true); } },
                 { label: 'Camera', icon: Camera, action: () => handoffPlusAction(() => void sendPhoto(true)) },
                 { label: 'Photo', icon: ImageIcon, action: () => handoffPlusAction(() => void sendPhoto(false)) },
-                { label: 'Share transcript', icon: Share2, action: () => void shareTranscript() },
+                { label: 'Share transcript', icon: Share2, action: () => handoffPlusAction(() => void shareTranscript()) },
               ].map(item => (
                 <FeedbackPressable
                   key={item.label}

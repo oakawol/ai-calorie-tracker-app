@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Text } from 'react-native';
 import * as Updates from 'expo-updates';
 import {
@@ -26,10 +26,13 @@ const STATE_TEXT: Record<AppUpdateState, string> = {
 };
 
 export function AppUpdateCard() {
-  const info = getAppUpdateInfo();
-  const version = getInstalledAppVersion();
+  const info = useMemo(getAppUpdateInfo, []);
+  const version = useMemo(getInstalledAppVersion, []);
   const updates = Updates.useUpdates();
-  const targetVersion = getUpdateTargetVersion(updateTarget(updates));
+  const target = updateTarget(updates);
+  // Expo can recreate the update wrapper even when its manifest is unchanged.
+  const manifest = target?.manifest;
+  const targetVersion = useMemo(() => getUpdateTargetVersion({ manifest }), [manifest]);
   const [localState, setState] = useState<AppUpdateState>(info.supported ? 'idle' : 'unsupported');
   const [message, setMessage] = useState('');
   const runningRef = useRef(false);

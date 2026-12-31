@@ -8,7 +8,7 @@ import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { oracleDownloadPhotoBytes } from '../../src/lib/oracleAuth';
 import { cachedPrivatePhotoUriSync, loadCachedPrivatePhotoUri } from '../../src/lib/privatePhotoCache';
-import type { ProgressPhoto } from '../../shared/types';
+import type { ProgressPhoto, WeightLog } from '../../shared/types';
 import Camera from 'lucide-react-native/icons/camera';
 import Droplets from 'lucide-react-native/icons/droplets';
 import Flame from 'lucide-react-native/icons/flame';
@@ -44,6 +44,7 @@ import { playCelebrationChime } from '../../src/utils/sounds';
 // formatter otherwise moves labels a day after travel while the tab stays mounted.
 const CHART_DATE_FORMAT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const NUMBER_FORMAT = new Intl.NumberFormat();
+const WEIGHT_TREND_DAYS = [7, 30, 90] as const;
 const AnimatedChartPath = Reanimated.createAnimatedComponent(Path);
 const AnimatedChartCircle = Reanimated.createAnimatedComponent(Circle);
 
@@ -85,14 +86,15 @@ function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: 
   const key = `${userId ?? ''}|${photo.id}|${photo.photoId ?? ''}`;
   const syncUri = (): string | null => photo.image
     ?? (photo.photoId && userId ? cachedPrivatePhotoUriSync(photo.photoId, userId) : null);
-  const [state, setState] = useState<{ key: string; uri: string | null; decodeFailed?: boolean }>(() => ({ key, uri: syncUri() }));
+  const [state, setState] = useState<{ key: string; uri: string | null; decodeFailed?: boolean; downloadFailed?: boolean; attempt?: number }>(() => ({ key, uri: syncUri() }));
   const uri = state.key === key ? state.uri : syncUri();
+  const attempt = state.key === key ? state.attempt ?? 0 : 0;
   useEffect(() => {
     const cached = photo.image
       ?? (photo.photoId && userId ? cachedPrivatePhotoUriSync(photo.photoId, userId) : null);
     // Same key and uri returns the current state, so a photo already
     // shown from the sync cache does not render again on mount.
-    setState(current => (current.key === key && current.uri === cached ? current : { key, uri: cached }));
+    setState(current => (current.key === key && current.uri === cached ? current : { key, uri: cached, attempt }));
     if (cached || !photo.photoId || !userId) return;
     let active = true;
     // Download once into the account folder. Later opens, restarts and
@@ -100,10 +102,10 @@ function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: 
     // reply after an account switch or unmount, and the cache itself
     // refuses every account except the signed in one.
     void loadCachedPrivatePhotoUri(photo.photoId, () => oracleDownloadPhotoBytes(photo.photoId!), userId)
-      .then((stored) => { if (active) setState({ key, uri: stored }); })
-      .catch(() => { if (active) setState({ key, uri: null }); });
+      .then((stored) => { if (active) setState({ key, uri: stored, attempt }); })
+      .catch(() => { if (active) setState({ key, uri: null, attempt, downloadFailed: true }); });
     return () => { active = false; };
-  }, [key, photo.image, photo.photoId, userId]);
+  }, [attempt, key, photo.image, photo.photoId, userId]);
   const tileShape = { flexGrow: 1, flexBasis: '30%', maxWidth: '32%', aspectRatio: 1 / 1.26, borderRadius: 14 } as const;
   const placeholder = { ...tileShape, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', padding: 8 } as const;
   if (uri) {
@@ -121,6 +123,16 @@ function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: 
       </MotionPressable>;
     }
     return <FastImage uri={uri} accessibilityLabel={`Progress photo ${photo.date}`} onError={() => setDecodeFailed(true)} style={tileShape} />;
+  }
+  if (state.key === key && state.downloadFailed && userId && photo.photoId) {
+    // Explicit retry only: do not spin the network while offline or recover a stale account.
+    return <MotionPressable accessibilityRole="button" accessibilityLabel={`Retry loading progress photo ${photo.date}`}
+      onPress={() => setState(current => current.key === key && current.downloadFailed
+        ? { key, uri: null, attempt: (current.attempt ?? 0) + 1 } : current)} style={placeholder}>
+      <Camera color={C.muted} size={22} />
+      <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{photo.date}</Text>
+      <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>Retry loading</Text>
+    </MotionPressable>;
   }
   return (
     <View style={placeholder}>
@@ -179,6 +191,12 @@ export default function ProgressScreen() {
     currentWeightScope.current = weightScope;
     return () => { currentWeightScope.current = null; };
   }, [weightScope]);
+  const editWeight = (raw: string) => {
+    // A write may finish after the user starts typing their next entry.
+    // Preserve the newer draft (even if they retyped the very same value).
+    weightVisitRef.current += 1;
+    setWeight(raw);
+  };
   const showWeightEditor = () => {
     if (currentWeightScope.current !== weightScope) return;
     weightVisitRef.current += 1;
@@ -206,14 +224,25 @@ export default function ProgressScreen() {
   const rangeStart = shiftDate(today, -range + 1);
   const weekDays = useMemo(() => weekDates(today), [today]);
   const weekStart = weekDays[0]!;
-  const sortedWeights = useMemo(
-    () => n.weights.filter((item) => {
-      if (!isValidWeightKg(item.weight) || typeof item.date !== 'string' || item.date > today) return false;
-      // Restored records with malformed dates must never reach Intl.format.
-      try { calendarDayNumber(item.date); return true; } catch { return false; }
-    }).sort((a, b) => a.date.localeCompare(b.date)),
-    [n.weights, today],
-  );
+  // Only the recent rows can feed our 7/30/90-day chart or weekly story.
+  // Track the all-time latest separately for the header; a same-date tie
+  // still uses the last saved entry, even if the last weight is years old.
+  const { sortedWeights, latestWeight } = useMemo(() => {
+    const earliest = shiftDate(today, 1 - WEIGHT_TREND_DAYS[WEIGHT_TREND_DAYS.length - 1]!);
+    const recent: WeightLog[] = [];
+    let latest: WeightLog | undefined;
+    let latestDate = '';
+    for (const item of n.weights) {
+      const date = item.date;
+      if (typeof date !== 'string' || date > today || (date < earliest && date < latestDate)) continue;
+      if (!isValidWeightKg(item.weight)) continue;
+      try { calendarDayNumber(date); } catch { continue; }
+      if (!latest || date >= latestDate) { latest = item; latestDate = date; }
+      if (date >= earliest) recent.push(item);
+    }
+    recent.sort((a, b) => a.date.localeCompare(b.date));
+    return { sortedWeights: recent, latestWeight: latest };
+  }, [n.weights, today]);
   const data = useMemo(
     () => sortedWeights.filter((item) => item.date >= rangeStart),
     [rangeStart, sortedWeights],
@@ -228,7 +257,6 @@ export default function ProgressScreen() {
   const candidateMiddleDate = chart.data.length > 2 ? chart.data[Math.floor((chart.data.length - 1) / 2)]!.date : null;
   const middleDate = candidateMiddleDate !== firstChartDate && candidateMiddleDate !== lastChartDate ? candidateMiddleDate : null;
   const sameChartDay = firstChartDate === lastChartDate;
-  const latestWeight = sortedWeights.at(-1);
   const current = latestWeight?.weight ?? (isValidWeightKg(n.profile.weight) ? n.profile.weight : n.profile.targetWeight);
   const weekLogs = useMemo(
     () => n.logs.filter((log) => log.date >= weekStart && log.date <= today),
@@ -451,7 +479,7 @@ export default function ProgressScreen() {
             <Text style={s.sub}>{latestWeight ? `${formatWeightKg(current, unitSystem)} on ${formatChartDate(latestWeight.date)}` : `${formatWeightKg(current, unitSystem)} from your profile`} · target {formatWeightKg(n.profile.targetWeight, unitSystem)}</Text>
           </View>
           <View style={{ flexDirection: 'row', padding: 3, gap: 3, borderRadius: 13, alignSelf: compact ? 'stretch' : 'auto', backgroundColor: C.cardInner }}>
-            {[7, 30, 90].map((days) => (
+            {WEIGHT_TREND_DAYS.map((days) => (
               <MotionPressable key={days} accessibilityRole="button" accessibilityLabel={`${days} day weight trend`} accessibilityState={{ selected: range === days }} onPress={() => { if (range !== days) { void hapticStrongSelection(); setRange(days); } }} style={{ flex: compact ? 1 : undefined, minWidth: 54, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingHorizontal: 10, backgroundColor: range === days ? C.card : 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: range === days ? C.line : 'transparent' }}>
                 <Text style={[s.pillText, { fontVariant: ['tabular-nums'], color: range === days ? C.text : C.muted, fontWeight: range === days ? '700' : '500' }]}>{days}D</Text>
               </MotionPressable>
@@ -591,7 +619,7 @@ export default function ProgressScreen() {
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: compact ? 14 : 24, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14 }}>
           <Card style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
             <Text style={s.label}>A moment to check in</Text>
-            <Field label={unitSystem === 'imperial' ? 'Weight (lb)' : 'Weight (kg)'} value={weight} onChange={setWeight} keyboard />
+            <Field label={unitSystem === 'imperial' ? 'Weight (lb)' : 'Weight (kg)'} value={weight} onChange={editWeight} keyboard />
             {!!error && <FeedbackBanner kind="error" message={error} />}
             <Button title={savingWeight ? 'Saving weight' : 'Save weight'} disabled={savingWeight} onPress={() => {
               if (currentWeightScope.current !== weightScope || savingWeightRef.current?.scope === weightScope) return;

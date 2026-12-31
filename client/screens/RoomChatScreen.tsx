@@ -2777,16 +2777,30 @@ function VideoUploadCards({ accountId, roomId, heavyChat, customWallpaper, glass
   }, [scope]);
   const videoUploads = snapshot?.scope === scope ? snapshot.items : EMPTY_VIDEO_UPLOADS;
   const summary = useMemo(() => {
-    let uploading = 0, waiting = 0, paused = 0, failed = 0, processing = 0, progress = 0;
+    let uploading = 0, waiting = 0, paused = 0, failed = 0, processing = 0;
+    let sentBytes = 0, totalBytes = 0, fractions = 0, allSizesKnown = true;
     for (const record of videoUploads) {
+      // Paused/failed items retain confirmed progress; a processing item is
+      // already fully transferred. Count the rest of the pending batch too.
+      const fraction = videoUploadProgress(record);
+      fractions += fraction;
+      if (videoUploads.length > 1) {
+        const size = record.sourceBytes;
+        if (Number.isFinite(size) && size > 0) {
+          totalBytes += size;
+          sentBytes += size * fraction;
+        } else allSizesKnown = false;
+      }
       if (record.pausedByUser || record.state === 'paused') paused++;
       else if (record.state === 'failed') failed++;
       else if (record.state === 'processing') processing++;
       else if (record.state === 'preparing') waiting++;
-      else { uploading++; progress += videoUploadProgress(record); }
+      else uploading++;
     }
     return { uploading, waiting, paused, failed, processing,
-      percent: uploading ? Math.round(progress / uploading * 100) : processing ? 100 : 0 };
+      // Unknown sizes cannot be byte-weighted: use mean per-item progress.
+      percent: Math.round(100 * (allSizesKnown && totalBytes > 0 ? sentBytes / totalBytes
+        : videoUploads.length ? fractions / videoUploads.length : 0)) };
   }, [videoUploads]);
   const close = () => { setOpened(null); onExpandedRef.current?.(roomId, false); };
   const open = () => { setOpened(scope); onExpandedRef.current?.(roomId, true); void hapticButtonPress(); };

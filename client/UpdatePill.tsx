@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Text, useWindowDimensions, View } from 'react-native';
 import * as Updates from 'expo-updates';
 import { usePathname } from 'expo-router';
@@ -23,7 +23,7 @@ export default function UpdatePill() {
   const appState = useMotionAppState();
   const reduceMotion = useReducedMotion(true);
   const onboarding = pathname === '/onboarding';
-  const supported = getAppUpdateInfo().supported;
+  const supported = useMemo(() => getAppUpdateInfo().supported, []);
   const updates = Updates.useUpdates();
   const { downloadProgress } = updates;
   const [dismissedKey, setDismissedKey] = useState('');
@@ -31,8 +31,11 @@ export default function UpdatePill() {
   const [applyFailure, setApplyFailure] = useState<{ key: string; message: string } | null>(null);
   const [applying, setApplying] = useState(false);
   const applyingRef = useRef(false);
-  const updateKey = updateTarget(updates)?.updateId ?? 'update';
-  const targetVersion = getUpdateTargetVersion(updateTarget(updates));
+  const target = updateTarget(updates);
+  const updateKey = target?.updateId ?? 'update';
+  // Expo can recreate the update wrapper even when its manifest is unchanged.
+  const manifest = target?.manifest;
+  const targetVersion = useMemo(() => getUpdateTargetVersion({ manifest }), [manifest]);
   const state = appUpdatePillState(updates);
   const percent = downloadPercent(downloadProgress);
   const indeterminate = percent === null;

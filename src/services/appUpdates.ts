@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import * as Updates from 'expo-updates';
+import { runUntilInterrupted } from '../lib/requestDeadline';
 import { APP_OPEN_HAPTIC_SUPPRESS_KEY } from '../../shared/appOpenHaptic';
 
 export type AppUpdateState =
@@ -106,14 +107,18 @@ export function applyAppUpdate(): Promise<void> {
   nativeReloadInFlight = (async () => {
     // An OTA reload is not a fresh app open. Suppress the pulse only
     // for the splash that actually follows a reload.
-    let marked = false;
+    // The marker only suppresses a decorative haptic. A blocked native store
+    // must not hold the actual restart (or the retry lock) indefinitely.
     try {
-      await AsyncStorage.setItem(APP_OPEN_HAPTIC_SUPPRESS_KEY, String(Date.now())).then(() => {
-        marked = true;
-      }, () => undefined);
+      await runUntilInterrupted(() => AsyncStorage.setItem(APP_OPEN_HAPTIC_SUPPRESS_KEY, String(Date.now())), 500);
+    } catch { /* best effort, including synchronous bridge failures */ }
+    try {
       await Updates.reloadAsync();
     } catch (error) {
-      if (marked) await AsyncStorage.removeItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => undefined);
+      // Submit cleanup before another Apply can write, but don't wait on
+      // optional disk I/O to report the reload failure or unlock Retry.
+      try { void AsyncStorage.removeItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => undefined); }
+      catch { /* marker already expires on its own */ }
       throw friendlyError(error, 'The update is downloaded but could not restart the app. Close and reopen the app to apply it.');
     }
   })().finally(() => {

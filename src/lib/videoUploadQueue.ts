@@ -245,10 +245,9 @@ async function hydrateVideoUploads(accountId: string): Promise<VideoUploadRecord
       pendingVideoHydrations.set(accountId, pending);
     }
     await pending;
-  } else if (!clearedVideoAccounts.has(accountId)) {
-    // A newly attached subscriber may need an already-finished record.
-    emit(accountId);
   }
+  // A warm read is not a queue change. watchVideoUploads delivers its initial
+  // snapshot to the new subscriber without waking every existing chat listener.
   return [...(recordsByAccount.get(accountId) ?? [])];
 }
 
@@ -928,10 +927,13 @@ async function runForegroundUpload(record: VideoUploadRecord, initialResetCount 
         await deleteUploadSession(current, session.uploadId);
         throw new Error('cancelled');
       }
+      // Resuming or resetting starts from the server’s confirmed parts. Each
+      // successful new part is unique within this session: count it once.
+      let confirmedBytes = receivedVideoBytes(current, session.receivedParts);
       const updated = await updateRecord(current.accountId, current.clientMessageId, {
         uploadId: session.uploadId,
         receivedParts: session.receivedParts,
-        bytesUploaded: receivedVideoBytes(current, session.receivedParts),
+        bytesUploaded: confirmedBytes,
         state: live!.pausedByUser ? 'paused' : 'uploading',
         error: undefined,
       });
@@ -957,7 +959,7 @@ async function runForegroundUpload(record: VideoUploadRecord, initialResetCount 
             partNumber,
             session.partUrls[partNumber - 1]!,
             bytes,
-            receivedVideoBytes(current, [...received]),
+            confirmedBytes,
             controller,
           );
         } catch (error) {
@@ -975,10 +977,11 @@ async function runForegroundUpload(record: VideoUploadRecord, initialResetCount 
           throw error;
         }
         received.add(partNumber);
+        confirmedBytes = Math.min(current.sourceBytes, confirmedBytes + Math.max(0, videoPartBytes(current, partNumber)));
         const receivedParts = [...received].sort((a, b) => a - b);
         const next = await updateRecord(current.accountId, current.clientMessageId, {
           receivedParts,
-          bytesUploaded: receivedVideoBytes(current, receivedParts),
+          bytesUploaded: confirmedBytes,
           state: 'uploading',
           error: undefined,
         });

@@ -46,7 +46,7 @@ export function videoUploadPartCount(totalBytes: number): number {
 
 export function videoUploadProgress(record: Pick<VideoUploadRecord, 'bytesUploaded' | 'sourceBytes' | 'state'>): number {
   if (record.state === 'processing' || record.state === 'done') return 1;
-  if (!record.sourceBytes) return 0;
+  if (!Number.isFinite(record.sourceBytes) || record.sourceBytes <= 0 || !Number.isFinite(record.bytesUploaded)) return 0;
   return Math.min(1, Math.max(0, record.bytesUploaded / record.sourceBytes));
 }
 
