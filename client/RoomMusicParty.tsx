@@ -234,6 +234,22 @@ function RoomMusicPartyInner({
     () => queue.find(song => song.id === music?.currentQueueId) ?? null,
     [queue, music?.currentQueueId],
   );
+  // Audio status ticks can rerender the party several times a second.
+  // Count each emoji/user pair once, only while the sheet is visible.
+  const reactionSummary = useMemo(() => {
+    const usersByEmoji = new Map<string, Set<string>>();
+    if (expanded) {
+      for (const { emoji, userId } of currentSong?.reactions ?? []) {
+        let users = usersByEmoji.get(emoji);
+        if (!users) {
+          users = new Set<string>();
+          usersByEmoji.set(emoji, users);
+        }
+        users.add(userId);
+      }
+    }
+    return usersByEmoji;
+  }, [currentSong?.reactions, expanded]);
   const invite = music?.invite ?? null;
   const inviteAccepted = !!invite?.accepted.some(person => person.userId === me);
   const inviteDeclined = !!invite?.declined.some(person => person.userId === me);
@@ -594,12 +610,23 @@ function RoomMusicPartyInner({
       return;
     }
     void runAction('search', async isCurrent => {
-      const result = await searchRoomMusic(roomId, q);
-      // Drop results for a query the user has already edited away from.
-      if (!isCurrent() || searchQueryRef.current.trim() !== q) return;
-      setSearchResults(result.results.filter((song, index, all) => all.findIndex(other => other.songId === song.songId) === index));
-      if (!result.results.length) setNotice('No songs found on JioSaavn. Try another search.');
-      else setNotice('');
+      try {
+        const result = await searchRoomMusic(roomId, q);
+        // Drop results AND failures for a query the user has edited away from.
+        if (!isCurrent() || searchQueryRef.current.trim() !== q) return;
+        const seen = new Set<string>();
+        const results = result.results.filter(song => {
+          const id = song.songId;
+          if (seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        });
+        setSearchResults(results);
+        if (!results.length) setNotice('No songs found on JioSaavn. Try another search.');
+        else setNotice('');
+      } catch (error) {
+        if (isCurrent() && searchQueryRef.current.trim() === q) throw error;
+      }
     });
   }, [onMusic, roomId, runAction, searchQuery]);
 
@@ -754,10 +781,13 @@ function RoomMusicPartyInner({
                 value={searchQuery}
                 maxLength={300}
                 onChangeText={value => {
+                  const changedQuery = value.trim() !== searchQueryRef.current.trim();
                   setSearchQuery(value);
                   searchQueryRef.current = value;
-                  if (!value.trim()) {
-                    setSearchResults([]);
+                  // Don't leave tappable results (or a search notice) for
+                  // the previous query underneath the new search text.
+                  if (changedQuery) {
+                    setSearchResults(current => current.length ? [] : current);
                     setNotice('');
                   }
                 }}
@@ -978,8 +1008,9 @@ function RoomMusicPartyInner({
 
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 2 }}>
                     {REACTIONS.map(emoji => {
-                      const count = new Set(currentSong.reactions.filter(r => r.emoji === emoji).map(r => r.userId)).size;
-                      const mine = currentSong.reactions.some(r => r.userId === me && r.emoji === emoji);
+                      const users = reactionSummary.get(emoji);
+                      const count = users?.size ?? 0;
+                      const mine = users?.has(me) ?? false;
                       return (
                         <FeedbackPressable
                           key={emoji}

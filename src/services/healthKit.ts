@@ -219,8 +219,13 @@ export function readHealthSummary(date: string, accountId?: string, options?: { 
   // native samples. Capture the actual window for both the key and the read.
   let day: ReturnType<typeof dateRange>;
   try { day = dateRange(date); } catch (error) { return Promise.reject(error); }
-  const key = `${scope(accountId)}:${date}:${day.startDate.getTime()}:${day.endDate.getTime()}`;
+  const ownerScope = scope(accountId);
+  const key = `${ownerScope}:${date}:${day.startDate.getTime()}:${day.endDate.getTime()}`;
+  const stepKey = `${ownerScope}:${day.startDate.getTime()}:${day.endDate.getTime()}`;
   if (options?.stepsOnly) {
+    // A newer narrow refresh takes precedence over an older full summary.
+    const refreshingSteps = stepsWindowInFlight.get(stepKey);
+    if (!options.fresh && refreshingSteps) return refreshingSteps.then(steps => ({ date, steps, activeCalories: null, weightKg: null, sleepMinutes: null }));
     const pending = summaryInFlight.get(key);
     if (!options.fresh && pending) return pending;
     const known = summaryCache.get(key);
@@ -239,10 +244,18 @@ export function readHealthSummary(date: string, accountId?: string, options?: { 
     if (cached && healthCacheFresh(cached.at, SUMMARY_CACHE_MS)) return Promise.resolve(cached.value);
   }
   return dedupeHealth(summaryInFlight, key, async current => {
-    const { value, complete, stepsAt } = await readHealthSummaryOnce(date, day, accountId, !options?.fresh);
+    const windowAtStart = stepsWindowCache.get(stepKey);
+    const { value: measured, complete, stepsAt } = await readHealthSummaryOnce(date, day, accountId, !options?.fresh);
     if (!current()) throw new Error('Health summary read superseded');
+    const refreshed = stepsWindowCache.get(stepKey);
+    const value = refreshed && refreshed !== windowAtStart && healthCacheFresh(refreshed.at, SUMMARY_CACHE_MS)
+      ? { ...measured, steps: refreshed.value } : measured;
     if (!complete) return value; // Retry transient per-metric failures on the next read.
-    summaryCache.set(key, { value, at: stepsAt ?? Date.now() });
+    const at = stepsAt ?? Date.now();
+    if (options?.fresh && windowAtStart && refreshed === windowAtStart && !stepsWindowInFlight.has(stepKey)) {
+      stepsWindowCache.set(stepKey, { value: value.steps, at });
+    }
+    summaryCache.set(key, { value, at });
     while (summaryCache.size > 32) {
       const oldest = summaryCache.keys().next().value;
       if (oldest === undefined) break;
@@ -304,7 +317,9 @@ export function readHealthStepsWindow(
   options?: { fresh?: boolean },
 ): Promise<number | null> {
   if (Platform.OS === 'android') return readHealthConnectStepsWindow(start, end, accountId, options);
-  const key = `${scope(accountId)}:${start.getTime()}:${end.getTime()}`;
+  const ownerScope = scope(accountId);
+  const key = `${ownerScope}:${start.getTime()}:${end.getTime()}`;
+  const summaryKey = `${ownerScope}:${localDate(start)}:${start.getTime()}:${end.getTime()}`;
   if (options?.fresh) {
     stepsWindowCache.delete(key);
     stepsWindowInFlight.delete(key);
@@ -321,6 +336,12 @@ export function readHealthStepsWindow(
     const value = nonnegative(steps.sumQuantity?.quantity);
     if (!current()) return null;
     stepsWindowCache.set(key, { value, at: Date.now() });
+    // The same calendar/window may already be cached as a full summary.
+    // Update only its step metric, without extending other metrics' TTL.
+    const summary = summaryCache.get(summaryKey);
+    if (summary && summary.value.steps !== value) {
+      summaryCache.set(summaryKey, { ...summary, value: { ...summary.value, steps: value } });
+    }
     while (stepsWindowCache.size > 32) {
       const oldest = stepsWindowCache.keys().next().value;
       if (oldest === undefined) break;

@@ -158,10 +158,22 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
 function RoutineAddRow({ compact, busy, onAdd }: { compact: boolean; busy: boolean; onAdd: (name: string) => Promise<boolean> }) {
   const [routineInput, setRoutineInput] = useState('');
   const submittingRef = useRef(false);
+  const inputVersion = useRef(0);
+  useEffect(() => () => { inputVersion.current += 1; }, []);
   return <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
     <TextInput accessibilityLabel="New routine name" placeholder="New routine" placeholderTextColor={C.muted}
-      value={routineInput} onChangeText={setRoutineInput} style={[s.input, { flex: 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-    <Button title="Add routine" style={{ width: compact ? 112 : 128, minHeight: 48, paddingHorizontal: 10 }} disabled={busy || !routineInput.trim()} onPress={() => { if (submittingRef.current) return; submittingRef.current = true; const submitted = routineInput.trim(); void onAdd(submitted).then(done => { if (done) setRoutineInput(current => current.trim() === submitted ? '' : current); }).finally(() => { submittingRef.current = false; }); }} />
+      value={routineInput} onChangeText={value => { inputVersion.current += 1; setRoutineInput(value); }} style={[s.input, { flex: 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
+    <Button title="Add routine" style={{ width: compact ? 112 : 128, minHeight: 48, paddingHorizontal: 10 }} disabled={busy || !routineInput.trim()} onPress={() => {
+      if (submittingRef.current) return;
+      submittingRef.current = true;
+      const submitted = routineInput.trim();
+      const version = inputVersion.current;
+      void onAdd(submitted).then(done => {
+        if (done && inputVersion.current === version) {
+          setRoutineInput(current => inputVersion.current === version && current.trim() === submitted ? '' : current);
+        }
+      }).finally(() => { submittingRef.current = false; });
+    }} />
   </View>;
 }
 
@@ -243,16 +255,16 @@ export default function TodayScreen() {
       const status = await getHealthStatus(owner);
       if (!isCurrent()) return;
       const withoutReadings = (connected: boolean) => setHealthSnapshot(prev =>
-        prev && prev.owner === owner && prev.date === clock.date && prev.connected === connected && prev.summary === null
+        !isCurrent() ? prev : prev && prev.owner === owner && prev.date === clock.date && prev.connected === connected && prev.summary === null
           ? prev : { owner, date: clock.date, connected, summary: null });
       if (!status.enabled) { withoutReadings(false); return; }
       const summary = await readHealthSummary(clock.date, owner).catch(() => null);
       if (isCurrent()) {
         if (!summary || summary.date !== clock.date) { withoutReadings(true); return; }
-        setHealthSnapshot(prev => prev && prev.owner === owner && prev.date === clock.date && prev.connected && prev.summary && prev.summary.steps === summary.steps && prev.summary?.activeCalories === summary.activeCalories ? prev : { owner, date: clock.date, connected: true, summary: { date: summary.date, steps: summary.steps, activeCalories: summary.activeCalories } });
+        setHealthSnapshot(prev => !isCurrent() ? prev : prev && prev.owner === owner && prev.date === clock.date && prev.connected && prev.summary && prev.summary.steps === summary.steps && prev.summary?.activeCalories === summary.activeCalories ? prev : { owner, date: clock.date, connected: true, summary: { date: summary.date, steps: summary.steps, activeCalories: summary.activeCalories } });
       }
     } catch {
-      if (isCurrent()) setHealthSnapshot(null);
+      if (isCurrent()) setHealthSnapshot(prev => isCurrent() ? null : prev);
     }
   }, [clock.date, focused, foreground, owner]);
   useFocusEffect(useCallback(() => {
@@ -302,7 +314,7 @@ export default function TodayScreen() {
       ? ' Low nutrients: ' + micros.low.map(row => row.label + ' '
         + microPercentSpokenLabel(row.exactPct, row.coveragePct < 100)).join(', ') + '.'
       : ''), [insightsOpen, micros]);
-  const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, { ...goal, fiber: fiberGoal }, micros.rows), [entries, fiberGoal, goal, micros.rows, n.appSettings.homeNutrients]);
+  const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, { ...goal, fiber: fiberGoal }, micros.rows, total), [entries, fiberGoal, goal, micros.rows, n.appSettings.homeNutrients, total]);
   const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;
   const steps = resolveTodaySteps({ connected: healthConnected, summaryLoaded: healthSummary !== null, summarySteps: healthSummary?.steps ?? null });
   const burn = useMemo(() => {

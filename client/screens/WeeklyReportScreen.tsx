@@ -82,6 +82,53 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
   const [feedbackError, setFeedbackError] = useState('');
   const [reportOpen, setReportOpen] = useState(false);
   const [shareError, setShareError] = useState('');
+  const reportVisitRef = useRef(0);
+  const reportVisibleRef = useRef(false);
+  const shareRequestRef = useRef<object | null>(null);
+  const lastShareRef = useRef<object | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const openReport = () => {
+    if (!live.current || reportVisibleRef.current) return;
+    reportVisitRef.current += 1;
+    reportVisibleRef.current = true;
+    shareRequestRef.current = null;
+    lastShareRef.current = null;
+    setSharing(false);
+    setShareError('');
+    setReportOpen(true);
+  };
+  const closeReport = () => {
+    reportVisitRef.current += 1;
+    reportVisibleRef.current = false;
+    shareRequestRef.current = null;
+    lastShareRef.current = null;
+    setSharing(false);
+    setShareError('');
+    setReportOpen(false);
+  };
+  const shareReport = async (message: string) => {
+    if (!live.current || !reportVisibleRef.current || shareRequestRef.current) return;
+    const visit = reportVisitRef.current;
+    const request = {};
+    shareRequestRef.current = request;
+    lastShareRef.current = request;
+    const sameOpening = () => live.current && reportVisibleRef.current && reportVisitRef.current === visit;
+    setSharing(true);
+    setShareError('');
+    try {
+      await Share.share({ message });
+    } catch (error) {
+      if (sameOpening() && shareRequestRef.current === request) {
+        const message = error instanceof Error ? error.message : 'Could not share the report summary. Please try again.';
+        setShareError(previous => sameOpening() && lastShareRef.current === request ? message : previous);
+      }
+    } finally {
+      if (sameOpening() && shareRequestRef.current === request) {
+        shareRequestRef.current = null;
+        setSharing(previous => sameOpening() && shareRequestRef.current === null ? false : previous);
+      }
+    }
+  };
   const feedbackDraftRef = useRef({ rating, feedback });
   feedbackDraftRef.current = { rating, feedback };
   const feedbackEditVersionRef = useRef(0);
@@ -197,7 +244,8 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
 
   const methodSplit = useMemo(() => {
     if (!nutritionRequested) return { photo: 0, textVoice: 0, search: 0, repeat: 0 };
-    const weekNames = new Set(weekLogs.map((log) => log.name.toLowerCase()));
+    const normalizedNames = weekLogs.map((log) => log.name.toLowerCase());
+    const weekNames = new Set(normalizedNames);
     const earlierNames = new Set<string>();
     for (const log of n.logs) {
       if (earlierNames.size === weekNames.size) break;
@@ -209,8 +257,9 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
     let textVoice = 0;
     let search = 0;
     let repeat = 0;
-    for (const log of weekLogs) {
-      if (earlierNames.has(log.name.toLowerCase())) repeat += 1;
+    for (let index = 0; index < weekLogs.length; index += 1) {
+      const log = weekLogs[index]!;
+      if (earlierNames.has(normalizedNames[index]!)) repeat += 1;
       else if (log.source === 'ai_scan') photo += 1;
       else if (log.source === 'search' || log.source === 'barcode') search += 1;
       else textVoice += 1;
@@ -223,16 +272,17 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
     const request = stepsRequestRef.current + 1;
     stepsRequestRef.current = request;
     const isCurrent = () => live.current && stepsRequestRef.current === request && ownerRef.current === owner;
-    if (!fresh) {
-      setStepsByDay({});
-      setStepsNote(`Checking ${HEALTH_PROVIDER_NAME} for weekly steps.`);
-    }
+    const publish = (map: Record<string, number | null>, note: string) => {
+      if (!isCurrent()) return;
+      setStepsByDay(previous => isCurrent() ? map : previous);
+      setStepsNote(previous => isCurrent() ? note : previous);
+    };
+    if (!fresh) publish({}, `Checking ${HEALTH_PROVIDER_NAME} for weekly steps.`);
     try {
       const status = await getHealthStatus(owner, { stepsOnly: true });
       if (!isCurrent()) return;
       if (!status.enabled) {
-        setStepsByDay({});
-        setStepsNote(`Connect ${HEALTH_PROVIDER_NAME} in Settings to see real weekly steps. No steps are invented here.`);
+        publish({}, `Connect ${HEALTH_PROVIDER_NAME} in Settings to see real weekly steps. No steps are invented here.`);
         return;
       }
       let failedDays = 0;
@@ -242,17 +292,13 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
       if (!isCurrent()) return;
       const map: Record<string, number | null> = {};
       days.forEach((date, index) => { map[date] = summaries[index]?.steps ?? null; });
-      setStepsByDay(map);
-      setStepsNote(failedDays === days.length
+      publish(map, failedDays === days.length
         ? `${HEALTH_PROVIDER_NAME} steps could not load right now.`
         : failedDays > 0
           ? `Some weekly steps could not load. Shown steps use measured days only.`
           : `Steps from ${HEALTH_PROVIDER_NAME}.`);
     } catch {
-      if (isCurrent()) {
-        setStepsByDay({});
-        setStepsNote(`${HEALTH_PROVIDER_NAME} steps could not load right now.`);
-      }
+      publish({}, `${HEALTH_PROVIDER_NAME} steps could not load right now.`);
     }
   }, [days, owner]);
 
@@ -300,12 +346,22 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
     [days, weekLogsByDate],
   );
   const dayMacrosByDate = useMemo(() => new Map(dayMacros.map((item) => [item.date, item])), [dayMacros]);
+  const waterKnownForDate = useMemo(() => {
+    const cache = new Map<string, boolean>();
+    return (date: string) => {
+      const prior = cache.get(date);
+      if (prior !== undefined) return prior;
+      const known = (waterByDay[date] ?? 0) > 0 || (date <= today && waterDayIsKnown(weekWaterByDate.get(date) ?? [], weekLogsByDate.get(date) ?? [], date));
+      cache.set(date, known);
+      return known;
+    };
+  }, [today, waterByDay, weekLogsByDate, weekWaterByDate]);
   const heatRows = useMemo<{ label: string; atLeast: boolean; ratio: (date: string) => number | null }[]>(() => [
     { label: 'Calories', atLeast: false, ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = loggedGoalsByDay.get(date)?.calories ?? 0; return day?.logged && goal > 0 ? day.macros.calories / goal : null; } },
     { label: 'Protein', atLeast: true, ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = loggedGoalsByDay.get(date)?.protein ?? 0; return day?.logged && goal > 0 ? day.macros.protein / goal : null; } },
     { label: 'Steps', atLeast: true, ratio: (date) => { const goal = n.profile.dailyStepsGoal ?? 8000; return typeof stepsByDay[date] === 'number' && goal > 0 ? stepsByDay[date]! / goal : null; } },
-    { label: 'Water', atLeast: true, ratio: (date) => { const water = waterByDay[date] ?? 0; const known = water > 0 || (date <= today && waterDayIsKnown(weekWaterByDate.get(date) ?? [], weekLogsByDate.get(date) ?? [], date)); return known && waterGoal > 0 ? water / waterGoal : null; } },
-  ], [dayMacrosByDate, loggedGoalsByDay, n.profile.dailyStepsGoal, stepsByDay, today, waterByDay, waterGoal, weekLogsByDate, weekWaterByDate]);
+    { label: 'Water', atLeast: true, ratio: (date) => { const water = waterByDay[date] ?? 0; return waterKnownForDate(date) && waterGoal > 0 ? water / waterGoal : null; } },
+  ], [dayMacrosByDate, loggedGoalsByDay, n.profile.dailyStepsGoal, stepsByDay, waterByDay, waterGoal, waterKnownForDate]);
   const heatColor = (ratio: number | null, atLeast: boolean) => {
     const tone = weeklyTrendTone(ratio, atLeast);
     return {
@@ -626,31 +682,24 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
                 ? 'Your Monday PDF email carries this report. You can also view and share the full text summary now.'
                 : 'A shareable text summary is ready now. Sign in with your Oakawol email to receive the Monday PDF email.'}
             </Text>
-            <Button title="View PDF report" onPress={() => { void hapticTabSelect(); setShareError(''); setReportOpen(true); }} />
+            <Button title="View PDF report" onPress={() => { void hapticTabSelect(); openReport(); }} />
           </Card>
         </>
       )}
 
-      <Modal visible={reportOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => { setShareError(''); setReportOpen(false); }}>
+      <Modal visible={reportOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={closeReport}>
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end', padding: 14, paddingBottom: Math.max(14, insets.bottom + 10) }}>
           <Card style={{ maxHeight: '90%' }}>
             <View style={s.row}>
               <Text style={s.label}>Weekly report summary</Text>
-              <FeedbackPressable accessibilityLabel="Close report" onPress={() => { setShareError(''); setReportOpen(false); }}><X color={C.muted} size={22} /></FeedbackPressable>
+              <FeedbackPressable accessibilityLabel="Close report" onPress={closeReport}><X color={C.muted} size={22} /></FeedbackPressable>
             </View>
             <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 10 }} showsVerticalScrollIndicator={false}>
               <Text style={[s.sub, { color: C.text, lineHeight: 23 }]}>{reportText}</Text>
               <Text style={s.sub}>This build has no in app PDF printer library, so sharing sends this exact text summary. The Monday email remains the PDF route for signed in accounts.</Text>
             </ScrollView>
             {!!shareError && <Text accessibilityRole="alert" style={[s.sub, { color: C.coral }]}>{shareError}</Text>}
-            <Button title="Share report summary" onPress={() => {
-              setShareError('');
-              if (!live.current) return;
-              void Share.share({ message: reportText }).catch((error) => {
-                if (!live.current) return;
-                setShareError(error instanceof Error ? error.message : 'Could not share the report summary. Please try again.');
-              });
-            }} />
+            <Button title="Share report summary" disabled={sharing} onPress={() => { void shareReport(reportText); }} />
           </Card>
         </View>
       </Modal>

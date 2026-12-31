@@ -7,6 +7,10 @@ export interface TyperPresence {
 
 export type TypersByRoom = Record<string, Record<string, TyperPresence>>;
 export const TYPING_TIMEOUT_MS = 4500;
+// The composer sends a heartbeat every two seconds. Only coalesce
+// very close duplicates, not a normal heartbeat: otherwise the next
+// packet must arrive within 500ms of the original deadline.
+const TYPING_DUPLICATE_WINDOW_MS = 1000;
 
 export function applyTypingEvent(
   current: TypersByRoom,
@@ -17,7 +21,8 @@ export function applyTypingEvent(
   const displayName = event.displayName.trim() || 'Friend';
   if (!event.typing && !existing) return current;
   if (event.typing && existing && existing.displayName === displayName
-    && existing.avatarId === event.avatarId && existing.expiresAt - at > 2200) return current;
+    && existing.avatarId === event.avatarId
+    && existing.expiresAt - at > TYPING_TIMEOUT_MS - TYPING_DUPLICATE_WINDOW_MS) return current;
   const room = { ...(current[event.roomId] ?? {}) };
   if (event.typing) {
     room[event.userId] = {
@@ -73,13 +78,30 @@ export function nextPresenceExpiryAt(
   return next;
 }
 
-export function typersVisibleEqual(a: readonly TyperPresence[], b: readonly TyperPresence[]): boolean {
-  return a.length === b.length && a.every((typer, index) => {
+type VisiblePresence = { userId: string; displayName: string; avatarId?: string };
+
+// Expiry is timer bookkeeping, not a visual prop. Compare the ordered
+// people and their displayed identity, so a heartbeat does not repaint
+// an unchanged row/lane but joins, leaves, names and avatars still do.
+export function presenceListVisibleEqual(a: readonly VisiblePresence[], b: readonly VisiblePresence[]): boolean {
+  return a === b || (a.length === b.length && a.every((person, index) => {
     const other = b[index]!;
-    return typer.userId === other.userId
-      && typer.displayName === other.displayName
-      && typer.avatarId === other.avatarId;
-  });
+    return person.userId === other.userId
+      && person.displayName === other.displayName
+      && person.avatarId === other.avatarId;
+  }));
+}
+
+export function presenceSliceVisibleEqual(
+  a: Readonly<Record<string, VisiblePresence>> | undefined,
+  b: Readonly<Record<string, VisiblePresence>> | undefined,
+): boolean {
+  if (a === b) return true;
+  return presenceListVisibleEqual(Object.values(a ?? {}), Object.values(b ?? {}));
+}
+
+export function typersVisibleEqual(a: readonly TyperPresence[], b: readonly TyperPresence[]): boolean {
+  return presenceListVisibleEqual(a, b);
 }
 
 export function typingLabel(typers: TyperPresence[]): string {

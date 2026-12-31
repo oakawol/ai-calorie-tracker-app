@@ -1,3 +1,6 @@
+import { presenceSliceVisibleEqual, type TyperPresence } from './typingPresence';
+import type { VoiceRecorderPresence } from './voiceRecordingPresence';
+
 // Memo compare for Social room rows.
 //
 // The row index only sets the first mount stagger delay. Comparing it
@@ -11,8 +14,8 @@ export interface SocialRowMemoProps {
   room: unknown;
   index: number;
   actionsOpen: boolean;
-  typers: unknown;
-  recorders: unknown;
+  typers: Readonly<Record<string, TyperPresence>> | undefined;
+  recorders: Readonly<Record<string, VoiceRecorderPresence>> | undefined;
   me: string;
   colors: object;
   dm: object;
@@ -28,8 +31,8 @@ export function socialRowPropsEqual(
 ): boolean {
   return prev.room === next.room
     && prev.actionsOpen === next.actionsOpen
-    && prev.typers === next.typers
-    && prev.recorders === next.recorders
+    && presenceSliceVisibleEqual(prev.typers, next.typers)
+    && presenceSliceVisibleEqual(prev.recorders, next.recorders)
     && prev.me === next.me
     && prev.colors === next.colors
     && prev.dm === next.dm

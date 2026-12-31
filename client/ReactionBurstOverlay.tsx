@@ -1,6 +1,6 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, Easing, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useReducedMotion } from './Motion';
 
 export interface ReactionBurstEvent {
@@ -90,26 +90,34 @@ export default function ReactionBurstOverlay({
 
   // Fountain burst animation
   const heroAnim = useStableAnimatedValue(0);
-  const [particleAnims] = React.useState(() => Array.from({ length: PARTICLE_COUNT }, () => new Animated.Value(0)));
-  const particles = useMemo(
-    () => (burstEvent ? buildParticles(burstEvent.emoji, width, height) : []),
-    [burstEvent, height, width],
-  );
-  const dimsRef = useRef({ width, height });
-  dimsRef.current = { width, height };
-  const onBurstDoneRef = useRef(onBurstDone);
-  onBurstDoneRef.current = onBurstDone;
   const burstId = burstEvent?.id ?? null;
   const burstEmoji = burstEvent?.emoji ?? null;
+  const currentBurstId = useRef(burstId);
+  currentBurstId.current = burstId;
+  // The quick-action overlay is charge-only, and most chat visits never
+  // burst. Allocate the particle nodes on demand, then reuse them.
+  const particleAnimsRef = useRef<Animated.Value[] | null>(null);
+  if (burstId && burstEmoji && !reducedMotion && !particleAnimsRef.current) {
+    particleAnimsRef.current = Array.from({ length: PARTICLE_COUNT }, () => new Animated.Value(0));
+  }
+  const particleAnims = particleAnimsRef.current;
+  const particles = useMemo(
+    () => (burstEmoji && !reducedMotion ? buildParticles(burstEmoji, width, height) : []),
+    [burstEmoji, height, reducedMotion, width],
+  );
+  const specsRef = useRef(particles);
+  specsRef.current = particles;
+  const onBurstDoneRef = useRef(onBurstDone);
+  onBurstDoneRef.current = onBurstDone;
 
   useEffect(() => {
     if (!burstId || !burstEmoji) return;
     heroAnim.setValue(0);
-    particleAnims.forEach(a => a.setValue(0));
-    // Snapshot particle specs so a window resize mid burst cannot restart it.
-    const specs = buildParticles(burstEmoji, dimsRef.current.width, dimsRef.current.height);
-
-    const animation = reducedMotion
+    if (!reducedMotion) particleAnims?.forEach(a => a.setValue(0));
+    // Reuse the render's particle specs. Resizing does not restart a burst.
+    const specs = specsRef.current;
+    let alive = true;
+    const animation = reducedMotion || !particleAnims
       ? Animated.sequence([
           Animated.timing(heroAnim, { toValue: 0.5, duration: 160, useNativeDriver: true }),
           Animated.timing(heroAnim, { toValue: 1, duration: 260, useNativeDriver: true }),
@@ -134,9 +142,9 @@ export default function ReactionBurstOverlay({
     animation.start(({ finished }) => {
       // A stopped burst was replaced by a newer one. Its callback must not
       // clear the newer burst halfway through.
-      if (finished) onBurstDoneRef.current?.();
+      if (alive && finished && currentBurstId.current === burstId) onBurstDoneRef.current?.();
     });
-    return () => animation.stop();
+    return () => { alive = false; animation.stop(); };
   }, [burstId, burstEmoji, heroAnim, particleAnims, reducedMotion]);
 
   if (!chargingEmoji && !burstEvent) return null;
@@ -187,7 +195,7 @@ export default function ReactionBurstOverlay({
             {burstEvent.emoji}
           </Animated.Text>
 
-          {!reducedMotion &&
+          {!reducedMotion && particleAnims &&
             particles.map((spec, index) => {
               const anim = particleAnims[index]!;
               return (

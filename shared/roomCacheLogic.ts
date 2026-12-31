@@ -603,10 +603,20 @@ export function reconcileRoomHistoryRows<T extends CacheMessageLike>(
   edits?: ReadonlyMap<string, T>,
 ): T[] {
   const rows: T[] = [];
+  const indexById = new Map<string, number>();
   for (const message of incoming) {
     if (message.roomId !== roomId || removedIds?.has(message.id)) continue;
     const edited = edits?.get(message.id);
-    rows.push(edited?.roomId === roomId ? fresherMessage(edited, message) : message);
+    const row = edited?.roomId === roomId ? fresherMessage(edited, message) : message;
+    const index = indexById.get(row.id);
+    if (index === undefined) {
+      indexById.set(row.id, rows.length);
+      rows.push(row);
+    } else {
+      // A repeated page row must not create duplicate list keys or
+      // optimistic twins. Keep its first slot, with the freshest copy.
+      rows[index] = fresherMessage(rows[index]!, row);
+    }
   }
   return scrubRoomReplyQuotes(rows, removedIds);
 }
@@ -625,21 +635,23 @@ export function mergeFetchedMessages<T extends CacheMessageLike>(
   atFetchStart: T[] = [],
   options?: { freshComplete?: boolean },
 ): T[] {
-  const snapshotById = new Map(atFetchStart.map(message => [message.id, message]));
-  const snapshotByClientId = new Map(
-    atFetchStart.flatMap(message => {
+  // The two indexes share a traversal and do not allocate temporary
+  // entry tuples or one flatMap array per history row.
+  const indexMessages = (messages: T[]) => {
+    const byId = new Map<string, T>();
+    const byClientId = new Map<string, T>();
+    for (const message of messages) {
+      byId.set(message.id, message);
       const identity = clientMessageIdentity(message);
-      return identity ? [[identity, message] as const] : [];
-    }),
-  );
+      if (identity) byClientId.set(identity, message);
+    }
+    return { byId, byClientId };
+  };
+  const { byId: snapshotById, byClientId: snapshotByClientId } = indexMessages(atFetchStart);
   const oldestFresh = oldestFreshMessage(fetched);
-  const currentById = new Map(current.map(message => [message.id, message]));
-  const currentByClientId = new Map(
-    current.flatMap(message => {
-      const identity = clientMessageIdentity(message);
-      return identity ? [[identity, message] as const] : [];
-    }),
-  );
+  const { byId: currentById, byClientId: currentByClientId } = current === atFetchStart
+    ? { byId: snapshotById, byClientId: snapshotByClientId }
+    : indexMessages(current);
   const merged: T[] = [];
   const usedCurrentIds = new Set<string>();
   for (const message of fetched) {

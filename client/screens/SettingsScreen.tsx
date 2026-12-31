@@ -300,7 +300,10 @@ export default function SettingsScreen() {
     if (!bodyFatTouched && bodyFat === prevBodyFat && nextBodyFat !== prevBodyFat) setBodyFat(nextBodyFat);
     if (source.unitSystem !== prev.unitSystem) {
       const nextUnit = source.unitSystem === 'imperial' ? 'in' : 'cm';
-      const currentCm = heightInput === formatHeightDraft(source.height, heightUnit)
+      // A profile sync can change height and units together. An
+      // untouched input still represents the previous saved height;
+      // use the incoming height rather than turning it into an edit.
+      const currentCm = heightInput === formatHeightDraft(prev.height, heightUnit) || heightInput === formatHeightDraft(source.height, heightUnit)
         ? source.height
         : Number(heightInput) > 0
           ? heightDraftCm(heightInput, heightUnit)

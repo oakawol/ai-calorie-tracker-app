@@ -18,7 +18,7 @@ import Sparkles from 'lucide-react-native/icons/sparkles';
 import { useNutritionPick } from '../../src/store';
 import { buildWeightChart, WEIGHT_CHART } from '../../shared/weightChart';
 import { latestBodyPerField, newestProgressPhotos } from '../../shared/progressLatest';
-import { calculateWeeklySummary, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
+import { calculateWeeklySummary, resolveWaterGoalMl } from '../../shared/nutrition';
 import { calendarDayNumber, localDate, parseLocalDate, shiftDate, weekDates } from '../../shared/dates';
 import { createStepsRefreshClock, visibleStepsSnapshot } from '../../shared/stepsDetail';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
@@ -236,7 +236,8 @@ export default function ProgressScreen() {
   );
   const week = useMemo(() => calculateWeeklySummary(weekLogs, n.baseGoals, today), [n.baseGoals, today, weekLogs]);
   const todayLogs = useMemo(() => weekLogs.filter((log) => log.date === today), [weekLogs, today]);
-  const todayMacros = useMemo(() => sumMacros(todayLogs), [todayLogs]);
+  // The weekly aggregation already summed the same day in original row order.
+  const todayMacros = week.days[6]!.macros;
   const todayWaterLogs = useMemo(() => n.waterLogs.filter((log) => log.date === today), [n.waterLogs, today]);
   const todayWater = useMemo(
     () => waterTotalMl(todayWaterLogs, todayLogs, today),
@@ -269,7 +270,7 @@ export default function ProgressScreen() {
       && stepsVisibleRef.current && localDate() === date;
     const publish = (steps: number | null, note: string) => {
       if (!isCurrent()) return;
-      setStepsSnapshot(previous => previous?.owner === owner && previous?.date === date && previous.steps === steps && previous.note === note
+      setStepsSnapshot(previous => !isCurrent() ? previous : previous?.owner === owner && previous?.date === date && previous.steps === steps && previous.note === note
         ? previous : { owner, date, steps, note });
     };
     try {

@@ -71,7 +71,8 @@ import { dmChatTheme } from '../../shared/chatContrast';
 import Svg, { Path } from 'react-native-svg';
 import { groupedTextBubbleCorners, showGroupedTextTail } from '../../shared/chatBubbleGeometry';
 import { appendSharedGalleryPhotos, createSharedGalleryWork, nextSharedGalleryCursor, sharedGalleryCount, sharedGalleryJumpAnchor } from '../../shared/sharedPhotoGallery';
-import { buildViewerAlbum, viewerCanNext, viewerCanPrev, viewerControlsToggleAllowed, viewerIndex, viewerNavAllowed } from '../../shared/photoViewer';
+import { advanceRoomLibraryCursor } from '../../shared/roomLibraryPage';
+import { buildViewerAlbum, createViewerMessageLookup, viewerControlsToggleAllowed, viewerIndex, viewerNavAllowed } from '../../shared/photoViewer';
 import { preferAlbumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum, withViewerReaction, mapChangedReactionRows } from '../../shared/chatReactions';
 import { addVoiceWaveformSample, createVoiceWaveformSummary, liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress, voiceWaveformSummaryBars, type VoiceWaveformSummary } from '../../shared/voiceWaveform';
 import { roomMusicRenderEqual } from '../../shared/roomMusic';
@@ -102,7 +103,7 @@ import ReplyPreviewBar from '../ReplyPreviewBar';
 import { chatRoomPeer, chatSearchCountLabel, createLibraryDeletionLookup, mayAffectRoomLibrary, memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
 import { queuedChatLinkPreview, eligibleChatLinkUrl, linkPreviewImageVersion, linkPreviewOpenUrl, linkPreviewStatus } from '../../shared/linkPreview';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
-import { applyTypingEvent, nextPresenceExpiryAt, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
+import { applyTypingEvent, nextPresenceExpiryAt, presenceListVisibleEqual, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
 import { compactLastSeenLabel, headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
@@ -732,7 +733,7 @@ function TypingBubble({ typers }: { typers: TyperPresence[] }) {
   );
 }
 
-function ChatPresenceLane({ recorders, typers, members, colors, holdRemoval, reducedMotion, captureExpansionFollow }: {
+const ChatPresenceLane = React.memo(function ChatPresenceLane({ recorders, typers, members, colors, holdRemoval, reducedMotion, captureExpansionFollow }: {
   recorders: VoiceRecorderPresence[];
   typers: TyperPresence[];
   members: ChatRoom['members'];
@@ -827,7 +828,13 @@ function ChatPresenceLane({ recorders, typers, members, colors, holdRemoval, red
       </View>
     </Animated.View>
   );
-}
+}, (prev, next) => prev.members === next.members
+  && prev.colors === next.colors
+  && prev.holdRemoval === next.holdRemoval
+  && prev.reducedMotion === next.reducedMotion
+  && prev.captureExpansionFollow === next.captureExpansionFollow
+  && presenceListVisibleEqual(prev.recorders, next.recorders)
+  && presenceListVisibleEqual(prev.typers, next.typers));
 
 function durationLabel(ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000));
@@ -2391,7 +2398,7 @@ function SlideInMessage({ fresh, slideKey, children }: { fresh: boolean; slideKe
 
 
 type RoomComposerHandle = {
-  setText: (value: string) => void;
+  setText: (value: string, cursor?: number) => void;
   focus: () => void;
 };
 
@@ -2421,6 +2428,13 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   keyboardOpen, inputMaxHeight, keyboardDismissOnly = false, keyboardDismissLabel, onFocus, onBlur, onChangeText, onSelectionChange, onSend, onRecord, onAttach, onAttachmentAnchorLayout,
 }, ref) {
   const [text, setText] = useState(initialValue);
+  const [selectionOverride, setSelectionOverride] = useState<{ start: number; end: number }>();
+  // A programmatic mention replacement supplies the new value and caret in
+  // the same native TextInput commit. Release the selection immediately
+  // after that commit so ordinary taps, scrolling and selection stay native.
+  useLayoutEffect(() => {
+    if (selectionOverride) setSelectionOverride(undefined);
+  }, [selectionOverride]);
   const inputRef = useRef<TextInput | null>(null);
   const reducedMotion = useReducedMotion();
   const plusTurn = useStableAnimatedValue(0);
@@ -2432,7 +2446,13 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
     return () => animation.stop();
   }, [attachOpen, plusTurn, reducedMotion]);
   useImperativeHandle(ref, () => ({
-    setText: value => setText(value),
+    setText: (value, cursor) => {
+      setText(value);
+      if (typeof cursor === 'number' && Number.isFinite(cursor)) {
+        const at = Math.max(0, Math.min(value.length, Math.floor(cursor)));
+        setSelectionOverride({ start: at, end: at });
+      } else setSelectionOverride(undefined);
+    },
     focus: () => inputRef.current?.focus(),
   }), []);
   const hasText = text.trim().length > 0;
@@ -2452,6 +2472,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
         ref={inputRef}
         accessibilityLabel="Type a message"
         value={text}
+        selection={selectionOverride}
         multiline
         maxLength={2000}
         placeholder="Message"
@@ -2462,6 +2483,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
         onBlur={onBlur}
         onChangeText={value => {
           setText(value);
+          setSelectionOverride(undefined);
           onChangeText(value);
         }}
         onSelectionChange={event => {
@@ -2537,7 +2559,9 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
       setRecordElapsedMs(current => current === elapsed ? current : elapsed);
       if (!paused) {
         const level = meteringToLevel(recorderState.metering);
-        const nextSamples = [...samplesRef.current.slice(-119), level];
+        // Only the latest visible bars can affect the live waveform.
+        // The separate peak summary below retains all recording history.
+        const nextSamples = [...samplesRef.current.slice(-(LIVE_RECORDING_BAR_COUNT - 1)), level];
         samplesRef.current = nextSamples;
         setRecordSamples(nextSamples);
         // Bounded summary covers the full recording, even after one
@@ -2973,7 +2997,7 @@ export default function RoomChatScreen() {
     draftRef.current = next;
     draftCursorRef.current = cursor ?? null;
     if (!next) stopTypingRef.current();
-    composerRef.current?.setText(next);
+    composerRef.current?.setText(next, cursor);
     updateMentionQuery(next, cursor ?? null);
   }, [updateMentionQuery]);
   const [search, setSearch] = useState('');
@@ -3220,6 +3244,11 @@ export default function RoomChatScreen() {
   const [joinError, setJoinError] = useState('');
   const joinShake = useStableAnimatedValue(0);
   const [fullImage, setFullImage] = useState<FullImageState | null>(null);
+  const viewerAlbum = fullImage?.album;
+  const viewerMessageId = fullImage?.message.id;
+  const fullImageIndex = useMemo(() => viewerMessageId ? viewerIndex(viewerAlbum, viewerMessageId) : -1, [viewerAlbum, viewerMessageId]);
+  const fullImageCanPrev = fullImageIndex > 0;
+  const fullImageCanNext = fullImageIndex >= 0 && !!viewerAlbum && fullImageIndex < viewerAlbum.length - 1;
   const sharedGalleryRef = useRef<SharedGallerySession | null>(null);
   type GalleryJumpRequest = { controller: AbortController; messageId: string; ready?: () => void; timer?: ReturnType<typeof setTimeout> };
   const galleryJumpRef = useRef<GalleryJumpRequest | null>(null);
@@ -3281,6 +3310,7 @@ export default function RoomChatScreen() {
   const [fullImageSaveProgress, setFullImageSaveProgress] = useState<RoomPhotoSaveProgress>({ writtenBytes: 0, totalBytes: 0, fraction: 0 });
   const [fullImageSaveError, setFullImageSaveError] = useState('');
   const [fullImageReply, setFullImageReplyState] = useState('');
+  const [fullImageReplyError, setFullImageReplyError] = useState('');
   const fullImageReplyRef = useRef('');
   const fullImageReplyRevisionRef = useRef(0);
   const fullImageReplySendRef = useRef<{ request: number; roomId: string; messageId: string } | null>(null);
@@ -3288,6 +3318,7 @@ export default function RoomChatScreen() {
     fullImageReplyRef.current = value;
     fullImageReplyRevisionRef.current += 1;
     setFullImageReplyState(value);
+    setFullImageReplyError('');
   }, []);
   const [fullImageReplySending, setFullImageReplySending] = useState(false);
   const [fullImageReplySent, setFullImageReplySent] = useState(false);
@@ -3773,13 +3804,22 @@ export default function RoomChatScreen() {
   // Shared-library and reply viewers can legitimately contain older
   // messages outside the loaded chat page. Keep those usable while
   // still rejecting known deletions and stale cross-room callbacks.
-  const resolveViewerMessage = useCallback((input: RoomMessage): RoomMessage | null => {
+  const resolveViewerMessage = useCallback((input: RoomMessage, lookup?: (id: string) => RoomMessage | undefined): RoomMessage | null => {
     const roomId = activeRoomRef.current;
     if (!roomId || input.roomId !== roomId || input.deleted || searchDeletedIds(roomId)?.has(input.id)) return null;
-    const latest = messagesRef.current.find(item => item.id === input.id);
+    const latest = lookup ? lookup(input.id) : messagesRef.current.find(item => item.id === input.id);
     if (latest) return !latest.deleted && latest.roomId === roomId ? latest : null;
     return input;
   }, [searchDeletedIds]);
+  // A fresh immutable history snapshot per synchronous gallery pass; do not
+  // retain old chat history or change single-message interaction costs.
+  const viewerBatchAvailable = useCallback((count: number) => {
+    // Tiny albums retain direct lookup; building an index for one or two
+    // candidates would only add allocations on a common navigation path.
+    const lookup = count > 8 && messagesRef.current.length > 8
+      ? createViewerMessageLookup(messagesRef.current) : undefined;
+    return (item: RoomMessage) => !!resolveViewerMessage(item, lookup);
+  }, [resolveViewerMessage]);
   const liveOpeningToken = openRoomTokenRef.current;
   const liveAccountGeneration = accountGenerationRef.current;
   const isLiveMessage = useCallback((messageId: string): boolean =>
@@ -4613,21 +4653,25 @@ export default function RoomChatScreen() {
         .map(room => {
           const previous = previousById.get(room.id);
           if (!previous) return room;
-          const withFields: Record<string, unknown> = { ...room };
+          let withFields: Record<string, unknown> | undefined;
           const stamps = localRoomFieldRef.current.get(room.id);
           if (stamps) {
             for (const field of ROOM_TRACKED_FIELDS) {
               const stamp = stamps.get(field);
               if (!stamp) continue;
               if (stamp.pending || stamp.seq > fieldSeqAtStart) {
-                withFields[field] = previous[field];
+                // Only clone a server row if a newer local value must survive.
+                if (previous[field] !== room[field]) {
+                  withFields ??= { ...room };
+                  withFields[field] = previous[field];
+                }
               } else {
                 stamps.delete(field);
               }
             }
             if (!stamps.size) localRoomFieldRef.current.delete(room.id);
           }
-          const fieldRoom = withFields as unknown as ChatRoom;
+          const fieldRoom = withFields ? withFields as unknown as ChatRoom : room;
           const local = localUnreadRef.current.get(room.id);
           const keepLocalPreview = previous.lastMessage
             && (!fieldRoom.lastMessage
@@ -4715,6 +4759,12 @@ export default function RoomChatScreen() {
         return plainValuesEqual(previous, candidate) ? previous : candidate;
       });
     }
+    if (merged.length === roomsRef.current.length
+      && merged.every((room, index) => room === roomsRef.current[index])
+      && (nextMe === undefined || nextMe === meRef.current)) {
+      setSocialUnread(socialUnreadTotal(merged), undefined, secretUnreadCount(merged));
+      return;
+    }
     // Secret, mute and leave changes write the rooms cache at
     // once. Debouncing them let a busy list starve the save and
     // a kill revived the stale list, secret room visible in the
@@ -4729,12 +4779,6 @@ export default function RoomChatScreen() {
         || room.mentionNotifications !== previous.mentionNotifications
       );
     });
-    if (merged.length === roomsRef.current.length
-      && merged.every((room, index) => room === roomsRef.current[index])
-      && (nextMe === undefined || nextMe === meRef.current)) {
-      setSocialUnread(socialUnreadTotal(merged), undefined, secretUnreadCount(merged));
-      return;
-    }
     roomsRef.current = merged;
     setRooms(merged);
     setSocialUnread(socialUnreadTotal(merged), undefined, secretUnreadCount(merged));
@@ -4904,6 +4948,7 @@ export default function RoomChatScreen() {
     setStickerMode(false);
     setActionFor(null);
     setReactionFor(null);
+    setReactionBurst(null);
     // The viewer and album draft belong to the previous room. Leaving
     // them open let a reply or save target the new room with the old
     // room photo, and a notification tap could switch rooms under them.
@@ -7724,6 +7769,9 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     const sentDraft = draftRef.current;
     const sentRoomId = activeRoom.id;
+    const sentOpening = openRoomTokenRef.current;
+    const composerStillCurrent = () => activeRoomRef.current === sentRoomId
+      && openRoomTokenRef.current === sentOpening;
     const sentReplyToId = replyTo?.id;
     const sentEditingId = editing?.id;
     // Toggle commands are never messages.
@@ -7734,17 +7782,17 @@ export default function RoomChatScreen() {
     if (secretCommand !== null || silentCommand !== null) {
       await runChatToggleCommand(sentRoomId, sentDraft, captured);
       if (!isCapturedAccountCurrent(captured)) return;
-      setReplyTo(current => current?.id === sentReplyToId ? null : current);
+      if (composerStillCurrent()) setReplyTo(current => current?.id === sentReplyToId ? null : current);
       if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft('');
       if (draftsByRoomRef.current.get(sentRoomId) === sentDraft) draftsByRoomRef.current.delete(sentRoomId);
-      setShowEmoji(false);
+      if (composerStillCurrent()) setShowEmoji(false);
       return;
     }
     const finishSentDraft = () => {
       if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft('');
       // Never erase a newer draft saved during a room switch.
       if (draftsByRoomRef.current.get(sentRoomId) === sentDraft) draftsByRoomRef.current.delete(sentRoomId);
-      setShowEmoji(false);
+      if (composerStillCurrent()) setShowEmoji(false);
     };
     if (sentEditingId) {
       const updated = await editRoomMessage(sentRoomId, sentEditingId, sentDraft.trim());
@@ -7756,7 +7804,7 @@ export default function RoomChatScreen() {
           ? mergeEditedRoomMessage(item, protectRoomReplyQuote(item, updated, searchDeletedIds(sentRoomId)))
           : item));
       }
-      setEditing(current => current?.id === sentEditingId ? null : current);
+      if (composerStillCurrent()) setEditing(current => current?.id === sentEditingId ? null : current);
       finishSentDraft();
     } else {
       await enqueueMessage({
@@ -7764,7 +7812,7 @@ export default function RoomChatScreen() {
         text: sentDraft.trim(), replyTo: sentReplyToId, createdAt: Date.now(), attempts: 0,
       }, captured, () => {
         if (!isCapturedAccountCurrent(captured)) return;
-        setReplyTo(current => current?.id === sentReplyToId ? null : current);
+        if (composerStillCurrent()) setReplyTo(current => current?.id === sentReplyToId ? null : current);
         finishSentDraft();
       });
     }
@@ -8450,7 +8498,7 @@ export default function RoomChatScreen() {
     reactionChainRef.current.set(chainKey, { job: reactionJob, confirmed });
     void reactionJob
       .then(updated => {
-        if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
+        if (!isCapturedAccountCurrent(captured)) return;
         // Record my acknowledged slots even for an earlier tap in the chain.
         // It does not repaint a later tap, but a later failure can restore it.
         if (!updated || updated.id !== targetId || updated.roomId !== roomId || updated.deleted) return;
@@ -8460,7 +8508,7 @@ export default function RoomChatScreen() {
         for (const [id, prior] of confirmed) {
           confirmed.set(id, { mine: id === targetId ? acknowledged : undefined, index: prior.index, album: albumId ? acknowledgedAlbum : prior.album });
         }
-        if (reactionSeqRef.current.get(chainKey) !== seq) return;
+        if (activeRoomRef.current !== roomId || reactionSeqRef.current.get(chainKey) !== seq) return;
         setMessages(current => {
           if (current.some(item => item.id === updated.id && item.deleted) || searchDeletedIds(roomId)?.has(updated.id)) return current;
           return mapChangedReactionRows(current, item => {
@@ -9194,6 +9242,7 @@ export default function RoomChatScreen() {
     fullImageOpenedAtRef.current = Date.now();
     if (fullImage?.message.id !== message.id) { resetFullImageSave(message); setFullImageReply(''); setFullImageReplySent(false); }
     setFullImageReplySending(false);
+    setFullImageReplyError('');
     setFullImageControls(true);
     resetFullImageZoomInstant();
     const labelMimeType = resolveRoomImageMimeType({
@@ -9342,9 +9391,10 @@ export default function RoomChatScreen() {
     Keyboard.dismiss();
     void hapticButtonPress();
     const passedAlbum = album && album.length > 0 && album.every(item => sameAlbum(item, message)) ? album : undefined;
-    const sortedAlbum = (passedAlbum
+    const candidateAlbum = passedAlbum
       ? buildViewerAlbum(message, passedAlbum, messagesRef.current, true)
-      : buildViewerAlbum(message, album, messagesRef.current))?.filter(item => !!resolveViewerMessage(item));
+      : buildViewerAlbum(message, album, messagesRef.current);
+    const sortedAlbum = candidateAlbum?.filter(viewerBatchAvailable(candidateAlbum.length));
     markMessagesViewed(passedAlbum && sortedAlbum ? sortedAlbum.filter(item => sameAlbum(item, message)).map(item => item.id) : [message.id]);
     loadFullImage(message, sortedAlbum);
     // Pagination can load only part of an album. The viewer count and
@@ -9384,7 +9434,7 @@ export default function RoomChatScreen() {
     const message = resolveViewerMessage(input);
     if (!message || !activeRoom || message.kind !== 'image') return;
     clearSharedGallery();
-    const items = appendSharedGalleryPhotos([], seed.items, activeRoom.id, item => !!resolveViewerMessage(item));
+    const items = appendSharedGalleryPhotos([], seed.items, activeRoom.id, viewerBatchAvailable(seed.items.length));
     // If a grid refresh raced the tap, do not invent an index.
     if (!items.some(item => item.id === message.id)) {
       openFullImage(message);
@@ -9412,9 +9462,14 @@ export default function RoomChatScreen() {
     gallery.error = false;
     const syncViewer = () => {
       if (!sharedGalleryCurrent(gallery)) return;
-      setFullImage(current => current?.gallery
-        ? { ...current, album: gallery.items, gallery: sharedGalleryStatus(gallery) }
-        : current);
+      setFullImage(current => {
+        if (!sharedGalleryCurrent(gallery) || !current?.gallery || current.message.roomId !== gallery.roomId) return current;
+        const status = sharedGalleryStatus(gallery);
+        if (current.album === gallery.items && current.gallery.total === status.total
+          && current.gallery.hasMore === status.hasMore && current.gallery.loading === status.loading
+          && current.gallery.error === status.error) return current;
+        return { ...current, album: gallery.items, gallery: status };
+      });
     };
     syncViewer();
     try {
@@ -9425,7 +9480,7 @@ export default function RoomChatScreen() {
           { photosOnly: true, signal: gallery.controller.signal });
         if (!sharedGalleryCurrent(gallery)) return;
         const cursor = nextSharedGalleryCursor(gallery.cursor, result.nextCursor, result.hasMore);
-        gallery.items = appendSharedGalleryPhotos(gallery.items, result.items, gallery.roomId, item => !!resolveViewerMessage(item));
+        gallery.items = appendSharedGalleryPhotos(gallery.items, result.items, gallery.roomId, viewerBatchAvailable(gallery.items.length + result.items.length));
         gallery.cursor = cursor;
         gallery.hasMore = result.hasMore;
         const wanted = gallery.advanceFromId;
@@ -9731,6 +9786,7 @@ export default function RoomChatScreen() {
     };
     setFullImageReplySending(true);
     setFullImageReplySent(false);
+    setFullImageReplyError('');
     void (async () => {
       if (await runChatToggleCommand(roomId, text, captured)) {
         clearSubmittedDraft(false);
@@ -9747,7 +9803,7 @@ export default function RoomChatScreen() {
       clearSubmittedDraft(true);
       void hapticStrongSelection();
     })().catch(error => {
-      if (currentViewer()) setError(error instanceof Error ? error.message : 'Reply could not be sent. Please try again.');
+      if (currentViewer()) setFullImageReplyError(error instanceof Error ? error.message : 'Reply could not be sent. Please try again.');
     }).finally(() => {
       if (fullImageReplySendRef.current !== lock) return;
       fullImageReplySendRef.current = null;
@@ -9975,13 +10031,27 @@ export default function RoomChatScreen() {
         || (room.lastMessage?.fileName ?? '').toLowerCase().includes(query)) return true;
       return room.members.map(member => memberDisplayName(member).toLowerCase()).join(' ').includes(query);
     });
-    return [...filtered].sort((a, b) => {
+    // Filter already owns its array, so sorting it cannot mutate room state.
+    // Many quiet chats share a timestamp; resolve each title only once
+    // rather than walking the same roster on every tied comparison.
+    const titles = new Map();
+    return filtered.sort((a, b) => {
       const pinnedOrder = Number(!!b.pinned) - Number(!!a.pinned);
       if (pinnedOrder) return pinnedOrder;
       const aAt = a.lastMessage?.createdAt ?? a.createdAt;
       const bAt = b.lastMessage?.createdAt ?? b.createdAt;
       if (bAt !== aAt) return bAt - aAt;
-      return roomDisplayTitle(a, me).localeCompare(roomDisplayTitle(b, me)) || a.id.localeCompare(b.id);
+      let aTitle = titles.get(a);
+      if (aTitle === undefined) {
+        aTitle = roomDisplayTitle(a, me);
+        titles.set(a, aTitle);
+      }
+      let bTitle = titles.get(b);
+      if (bTitle === undefined) {
+        bTitle = roomDisplayTitle(b, me);
+        titles.set(b, bTitle);
+      }
+      return aTitle.localeCompare(bTitle) || a.id.localeCompare(b.id);
     });
   }, [me, roomFilter, rooms, search, secretRevealed]);
   const unreadRoomCount = useMemo(() => socialUnreadRoomCount(rooms), [rooms]);
@@ -10910,10 +10980,19 @@ export default function RoomChatScreen() {
           try { result = await roomMessages(roomId, cursor, query); }
           catch (error) { if (pageCurrent()) throw error; return; }
           if (!pageCurrent()) return;
+          // The history and search endpoints both seek strictly older
+          // timestamp/sequence pairs. Reject a stuck cursor before changing
+          // the page or growing the window; the existing error UI offers retry.
+          const nextCursor = advanceRoomLibraryCursor(cursor, result.nextCursor ?? null, result.hasMore);
           setSearchResults(current => {
             if (!current || current.roomId !== roomId || current.query !== query.toLowerCase() || current.nextCursor !== cursor) return current;
             const known = new Set(current.messages.map(item => item.id));
-            return { ...current, messages: filterDeletedChatSearchRows([...result.messages.filter(item => !known.has(item.id)), ...current.messages], searchAuthoritativeRows(roomId, messagesRef.current), roomId, searchDeletedIds(roomId), query.toLowerCase()), total: result.searchTotal ?? current.total, hasMore: result.hasMore, nextCursor: result.nextCursor };
+            const older = result.messages.filter(item => {
+              if (item.roomId !== roomId || known.has(item.id)) return false;
+              known.add(item.id);
+              return true;
+            });
+            return { ...current, messages: filterDeletedChatSearchRows([...older, ...current.messages], searchAuthoritativeRows(roomId, messagesRef.current), roomId, searchDeletedIds(roomId), query.toLowerCase()), total: result.searchTotal ?? current.total, hasMore: result.hasMore, nextCursor };
           });
           setHeavyDisplayLimit(current => current + 50);
         })} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, opacity: busy ? 0.45 : 1 }]}>
@@ -11635,6 +11714,7 @@ export default function RoomChatScreen() {
       prevFollowMessagesRef.current = { roomId: null, messages: [] };
       positionedKeyRef.current = '';
       setMessages([]);
+      setReactionBurst(null);
       setActiveRoomId(null);
       setLeavingChat(false);
       setNewBelowCount(0);
@@ -12766,7 +12846,7 @@ export default function RoomChatScreen() {
                 style={{ position: 'absolute', alignSelf: 'center', top: insets.top + 15, minWidth: 92, height: 38, borderRadius: 19, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,26,0.56)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: Platform.OS === 'android' ? 0 : 5 }}
               >
                 <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 20, fontWeight: '900', fontVariant: ['tabular-nums'], textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3, includeFontPadding: true }}>
-                  {fullImage.gallery ? sharedGalleryCount(viewerIndex(fullImage.album, fullImage.message.id), fullImage.album?.length ?? 1, fullImage.gallery.hasMore, fullImage.gallery.total) : fullImage.album?.length ? `${Math.max(1, viewerIndex(fullImage.album, fullImage.message.id) + 1)} of ${fullImage.album.length}` : '1 of 1'}
+                  {fullImage.gallery ? sharedGalleryCount(fullImageIndex, fullImage.album?.length ?? 1, fullImage.gallery.hasMore, fullImage.gallery.total) : fullImage.album?.length ? `${Math.max(1, fullImageIndex + 1)} of ${fullImage.album.length}` : '1 of 1'}
                 </Text>
               </FeedbackPressable>
               <FeedbackPressable
@@ -12777,7 +12857,7 @@ export default function RoomChatScreen() {
               >
                 <Download size={22} color="#FFFFFF" strokeWidth={2.4} />
               </FeedbackPressable>
-              {viewerCanPrev(fullImage.album, fullImage.message.id) && (
+              {fullImageCanPrev && (
                 <FeedbackPressable
                   accessibilityLabel="Previous photo" hitSlop={12}
                   onPress={() => { void hapticButtonPress(); navigateFullImage(-1); }}
@@ -12787,14 +12867,14 @@ export default function RoomChatScreen() {
                   <ChevronLeft size={27} color="#FFFFFF" strokeWidth={2.6} />
                 </FeedbackPressable>
               )}
-              {(viewerCanNext(fullImage.album, fullImage.message.id) || fullImage.gallery?.hasMore) && (
+              {(fullImageCanNext || fullImage.gallery?.hasMore) && (
                 <FeedbackPressable
                   accessibilityLabel={fullImage.gallery?.error ? "Retry loading more photos" : "Next photo"} hitSlop={12}
                   onPress={() => { void hapticButtonPress(); navigateFullImage(1); }}
                   style={{ position: 'absolute', right: 14, top: '50%', marginTop: -24, width: 48, height: 48, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,26,0.56)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: Platform.OS === 'android' ? 0 : 5 }}
                 >
                   {!fullImage.gallery && <GuardedBlurView intensity={55} tint="dark" fallbackColor="rgba(18,18,24,0.42)" />}
-                  {fullImage.gallery?.loading && !viewerCanNext(fullImage.album, fullImage.message.id) ? <ActivityIndicator color="#FFFFFF" /> : <ChevronRight size={27} color="#FFFFFF" strokeWidth={2.6} />}
+                  {fullImage.gallery?.loading && !fullImageCanNext ? <ActivityIndicator color="#FFFFFF" /> : <ChevronRight size={27} color="#FFFFFF" strokeWidth={2.6} />}
                 </FeedbackPressable>
               )}
               {fullImage.gallery?.error && (
@@ -12802,9 +12882,9 @@ export default function RoomChatScreen() {
                   <Text style={{ color: '#FFFFFF', fontSize: 12 }}>Could not load more photos. Tap next to retry.</Text>
                 </View>
               )}
-              {!!galleryJumpError && fullImage.gallery && (
+              {!!(fullImageReplyError || (fullImage.gallery && galleryJumpError)) && (
                 <View pointerEvents="none" style={{ position: 'absolute', left: 18, right: 18, bottom: keyboardOpen ? 74 : Math.max(76, insets.bottom + 70), alignItems: 'center' }}>
-                  <Text accessibilityRole="alert" style={{ color: '#FFFFFF', textAlign: 'center', backgroundColor: 'rgba(18,18,24,0.88)', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 8 }}>{galleryJumpError}</Text>
+                  <Text accessibilityRole="alert" style={{ color: '#FFFFFF', textAlign: 'center', backgroundColor: 'rgba(18,18,24,0.88)', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 8 }}>{fullImageReplyError || galleryJumpError}</Text>
                 </View>
               )}
               <Animated.View style={{ position: 'absolute', left: 12, right: 12, bottom: keyboardOpen ? 12 : Math.max(14, insets.bottom + 8), flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>

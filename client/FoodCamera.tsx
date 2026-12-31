@@ -65,11 +65,6 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   const cameraRef = useRef<CameraView | null>(null);
   const cameraReadyRef = useRef(false);
   const [cameraReady, setCameraReady] = useState(false);
-  const bindCamera = useCallback((camera: CameraView | null) => {
-    cameraRef.current = camera;
-    cameraReadyRef.current = false;
-    if (camera) setCameraReady(false);
-  }, []);
   const permissionRequested = useRef(false);
   const permissionPending = useRef<number | null>(null);
   const permissionGeneration = useRef(0);
@@ -89,6 +84,20 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   // Gallery first opens must not ask for camera permission, even after a
   // successful photo pick; only a return to the camera requests it.
   const [galleryFirst, setGalleryFirst] = useState(initialGallery);
+  // Native ready/error events refer to one mounted view. A callback
+  // queued before a flip or foreground restart must not update the
+  // replacement camera, even when it faces the same direction again.
+  const previewing = captured !== null;
+  const cameraInstance = useMemo(() => ({ visible, cameraActive, facing, previewing, galleryFirst, granted: permission?.granted }),
+    [visible, cameraActive, facing, previewing, galleryFirst, permission?.granted]);
+  const cameraBindingRef = useRef<typeof cameraInstance | null>(null);
+  const bindCamera = useCallback((camera: CameraView | null) => {
+    if (!camera && cameraBindingRef.current !== cameraInstance) return;
+    cameraBindingRef.current = camera ? cameraInstance : null;
+    cameraRef.current = camera;
+    cameraReadyRef.current = false;
+    if (camera) setCameraReady(false);
+  }, [cameraInstance]);
   const focusScale = useStableAnimatedValue(1.35);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pinchDistance = useRef<number | null>(null);
@@ -250,10 +259,13 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
     else Animated.spring(focusScale, { toValue: 1, speed: 18, bounciness: 4, useNativeDriver: true }).start();
     void hapticTabSelect();
     if (focusTimer.current) clearTimeout(focusTimer.current);
-    focusTimer.current = setTimeout(() => {
+    const timer = setTimeout(() => {
+      if (focusTimer.current !== timer) return;
+      focusTimer.current = null;
       setFocusPoint(null);
       setAutofocus('off');
     }, 2600);
+    focusTimer.current = timer;
   };
 
   const viewfinderResponder = useMemo(() => PanResponder.create({
@@ -285,10 +297,12 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       const next = pinchZoom.current + (distance / pinchDistance.current - 1) * 0.28;
       zoomRef.current = Math.max(0, Math.min(0.85, next));
       if (zoomFrame.current === null) {
-        zoomFrame.current = requestAnimationFrame(() => {
+        const frame = requestAnimationFrame(() => {
+          if (zoomFrame.current !== frame) return;
           zoomFrame.current = null;
           if (session.isOpen() && cameraRef.current) setZoom(zoomRef.current);
         });
+        zoomFrame.current = frame;
       }
     },
     onPanResponderRelease: (event: GestureResponderEvent) => {
@@ -330,9 +344,10 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
           return;
         }
         const next = Math.max(1, Math.min(3, previewPinchScale.current * (distance / previewPinchDistance.current)));
+        const wasZoomed = previewScaleValue.current > 1.01;
         previewScaleValue.current = next;
         previewScale.setValue(next);
-        setPreviewZoomed(next > 1.01);
+        if (wasZoomed !== (next > 1.01)) setPreviewZoomed(next > 1.01);
         if (next <= 1.01) {
           previewTranslateValue.current = { x: 0, y: 0 };
           previewTranslateX.setValue(0);
@@ -718,12 +733,12 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       <View style={{ flex: 1, overflow: 'hidden' }} {...viewfinderResponder.panHandlers}>
         {cameraActive && <CameraView key={facing} ref={bindCamera} style={{ flex: 1 }} facing={facing} flash={flash} zoom={zoom} autofocus={autofocus}
           onCameraReady={() => {
-            if (!session.isOpen() || !cameraRef.current) return;
+            if (!session.isOpen() || !cameraRef.current || cameraBindingRef.current !== cameraInstance) return;
             cameraReadyRef.current = true;
             setCameraReady(true);
           }}
           onMountError={() => {
-            if (!session.isOpen()) return;
+            if (!session.isOpen() || cameraBindingRef.current !== cameraInstance) return;
             cameraReadyRef.current = false;
             setCameraReady(false);
             setError('Could not start the camera. Try flipping it or choose a photo.');
@@ -797,6 +812,8 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
               setFocusPoint(null);
               setAutofocus('off');
               setError('');
+              if (focusTimer.current) clearTimeout(focusTimer.current);
+              focusTimer.current = null;
               if (zoomFrame.current !== null) cancelAnimationFrame(zoomFrame.current);
               zoomFrame.current = null;
               zoomRef.current = 0;

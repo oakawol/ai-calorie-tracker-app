@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Text, TextInput, View } from 'react-native';
 import Gamepad2 from 'lucide-react-native/icons/gamepad-2';
 import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
@@ -63,47 +63,35 @@ function ChatGameCard({ game, me, busy, onAction, onReopen, namesByUserId }: {
   const [pending, setPending] = useState(false);
   const pendingRef = useRef<{ version: number; game: ChatGameState; sawDifferent: boolean; sawBusy: boolean } | null>(null);
   const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (pendingTimerRef.current) {
-      clearTimeout(pendingTimerRef.current);
-      pendingTimerRef.current = null;
-    }
+  const clearPending = useCallback(() => {
+    if (pendingTimerRef.current !== null) clearTimeout(pendingTimerRef.current);
+    pendingTimerRef.current = null;
     pendingRef.current = null;
     setPending(false);
-  }, [me]);
+  }, []);
+  useEffect(() => {
+    clearPending();
+    return () => {
+      if (pendingTimerRef.current !== null) clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+      pendingRef.current = null;
+    };
+  }, [me, clearPending]);
   useEffect(() => {
     const sent = pendingRef.current;
     if (!sent) return;
     if (game.version !== sent.version) {
-      pendingRef.current = null;
-      setPending(false);
+      clearPending();
       return;
     }
     if (game !== sent.game) sent.sawDifferent = true;
     else if (sent.sawDifferent) {
-      pendingRef.current = null;
-      setPending(false);
+      clearPending();
       return;
     }
     if (busy) sent.sawBusy = true;
-    else if (sent.sawBusy) {
-      pendingRef.current = null;
-      setPending(false);
-    }
-  }, [busy, game]);
-  useEffect(() => {
-    if (!pending) return undefined;
-    const timer = setTimeout(() => {
-      pendingTimerRef.current = null;
-      pendingRef.current = null;
-      setPending(false);
-    }, 8000);
-    pendingTimerRef.current = timer;
-    return () => {
-      clearTimeout(timer);
-      if (pendingTimerRef.current === timer) pendingTimerRef.current = null;
-    };
-  }, [pending]);
+    else if (sent.sawBusy) clearPending();
+  }, [busy, game, clearPending]);
   const effectiveBusy = busy || pending;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -143,8 +131,22 @@ function ChatGameCard({ game, me, busy, onAction, onReopen, namesByUserId }: {
 
   const act = (action: ChatGameAction) => {
     if (effectiveBusy || pendingRef.current || !me) return;
+    // Native timers can be delayed while the app is backgrounded.
+    // Recheck the real deadline on tap before sending an expired invite action.
+    const tapNow = Date.now();
+    if (isChatGameInviteExpired(game, tapNow)) {
+      setNow(tapNow);
+      return;
+    }
     void hapticStrongSelection();
-    pendingRef.current = { version: game.version, game, sawDifferent: false, sawBusy: false };
+    const sent = { version: game.version, game, sawDifferent: false, sawBusy: false };
+    pendingRef.current = sent;
+    // The timeout belongs to this exact tap, not a pending-state render.
+    // A batched completion and new tap still gets a full timeout window.
+    const timer = setTimeout(() => {
+      if (pendingTimerRef.current === timer && pendingRef.current === sent) clearPending();
+    }, 8000);
+    pendingTimerRef.current = timer;
     setPending(true);
     onAction(action);
   };

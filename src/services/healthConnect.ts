@@ -319,11 +319,16 @@ export function readHealthConnectSummary(date: string, accountId?: string, optio
   // native samples. Capture the actual window for both the key and the read.
   let day: ReturnType<typeof range>;
   try { day = range(date); } catch (error) { return Promise.reject(error); }
-  const key = `${scope(accountId)}:${date}:${day.start.getTime()}:${day.end.getTime()}`;
+  const ownerScope = scope(accountId);
+  const key = `${ownerScope}:${date}:${day.start.getTime()}:${day.end.getTime()}`;
   // A step-milestone wake does not need weight, sleep or active energy.
   // Reuse a foreground summary if available. Otherwise use the scoped
   // steps cache without publishing a partial result as a complete day.
+  const stepKey = `${ownerScope}:${day.start.getTime()}:${day.end.getTime()}`;
   if (options?.stepsOnly) {
+    // A newer narrow refresh takes precedence over an older full summary.
+    const refreshingSteps = stepsWindowInFlight.get(stepKey);
+    if (!options.fresh && refreshingSteps) return refreshingSteps.then(steps => ({ date, steps, activeCalories: null, weightKg: null, sleepMinutes: null }));
     const pending = summaryInFlight.get(key);
     if (!options.fresh && pending) return pending;
     const known = summaryCache.get(key);
@@ -340,11 +345,19 @@ export function readHealthConnectSummary(date: string, accountId?: string, optio
   const cached = summaryCache.get(key);
   if (cached && healthCacheFresh(cached.at, SUMMARY_CACHE_MS)) return Promise.resolve(cached.value);
   return dedupeHealth(summaryInFlight, key, async current => {
+    const windowAtStart = stepsWindowCache.get(stepKey);
     const read: { complete: boolean; stepsAt?: number } = { complete: true };
-    const value = await readHealthConnectSummaryOnce(date, day, accountId, !options?.fresh, read);
+    const measured = await readHealthConnectSummaryOnce(date, day, accountId, !options?.fresh, read);
     if (!current()) throw new Error('Health summary read superseded');
+    const refreshed = stepsWindowCache.get(stepKey);
+    const value = refreshed && refreshed !== windowAtStart && healthCacheFresh(refreshed.at, SUMMARY_CACHE_MS)
+      ? { ...measured, steps: refreshed.value } : measured;
     if (!read.complete) return value; // A transient bridge error is not a cached missing reading.
-    summaryCache.set(key, { value, at: read.stepsAt ?? Date.now() });
+    const at = read.stepsAt ?? Date.now();
+    if (options?.fresh && windowAtStart && refreshed === windowAtStart && !stepsWindowInFlight.has(stepKey)) {
+      stepsWindowCache.set(stepKey, { value: value.steps, at });
+    }
+    summaryCache.set(key, { value, at });
     while (summaryCache.size > 32) {
       const oldest = summaryCache.keys().next().value;
       if (oldest === undefined) break;
@@ -416,7 +429,9 @@ export function readHealthConnectStepsWindow(
   accountId?: string,
   options?: { fresh?: boolean },
 ): Promise<number | null> {
-  const key = `${scope(accountId)}:${start.getTime()}:${end.getTime()}`;
+  const ownerScope = scope(accountId);
+  const key = `${ownerScope}:${start.getTime()}:${end.getTime()}`;
+  const summaryKey = `${ownerScope}:${localDate(start)}:${start.getTime()}:${end.getTime()}`;
   if (options?.fresh) {
     stepsWindowCache.delete(key);
     stepsWindowInFlight.delete(key);
@@ -433,6 +448,12 @@ export function readHealthConnectStepsWindow(
     if (!current()) return null;
     if (!complete) return value;
     stepsWindowCache.set(key, { value, at: Date.now() });
+    // The same calendar/window may already be cached as a full summary.
+    // Update only its step metric, without extending other metrics' TTL.
+    const summary = summaryCache.get(summaryKey);
+    if (summary && summary.value.steps !== value) {
+      summaryCache.set(summaryKey, { ...summary, value: { ...summary.value, steps: value } });
+    }
     while (stepsWindowCache.size > 32) {
       const oldest = stepsWindowCache.keys().next().value;
       if (oldest === undefined) break;

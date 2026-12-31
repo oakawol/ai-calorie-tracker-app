@@ -48,6 +48,17 @@ export function buildViewerAlbum<T extends ViewerPhoto>(
   return realAlbum && realAlbum.length ? realAlbum : undefined;
 }
 
+// Batch-only lookup for gallery pages. Preserve Array.find's first-match
+// semantics even if a history snapshot contains duplicate IDs.
+export function createViewerMessageLookup<T extends { id: string }>(rows: readonly T[]): (id: string) => T | undefined {
+  const byId = new Map<string, T>();
+  for (const row of rows) {
+    const id = row.id;
+    if (!byId.has(id)) byId.set(id, row);
+  }
+  return id => byId.get(id);
+}
+
 export function viewerIndex<T extends ViewerPhoto>(
   album: readonly T[] | undefined,
   messageId: string,

@@ -623,9 +623,14 @@ export function replaceMentionQueryAtCursor(
   const tail = draft.slice(match.cursor);
   const typedWordContinues = match.cursor > 0 && !/\s/.test(draft[match.cursor - 1]!);
   const suffix = typedWordContinues ? tail.replace(/^\S+/, '') : tail;
-  const inserted = `@${name}${suffix && /^\s/.test(suffix) ? '' : ' '}`;
+  const existingSeparator = /^\s/.test(suffix);
+  const inserted = `@${name}${existingSeparator ? '' : ' '}`;
   const text = `${draft.slice(0, match.atIndex)}${inserted}${suffix}`;
-  return { text, cursor: match.atIndex + inserted.length };
+  // Skip the existing separator just as we advance past an inserted
+  // space at the end. Otherwise continuing to type in the middle of a
+  // draft attaches new letters directly to the completed mention.
+  const separatorLength = existingSeparator ? (suffix.startsWith('\r\n') ? 2 : 1) : 0;
+  return { text, cursor: match.atIndex + inserted.length + separatorLength };
 }
 
 export function replaceMentionQuery(draft: string, name: string, cursor?: number): string {

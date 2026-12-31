@@ -183,7 +183,10 @@ function MediaThumb({ roomId, message, size, onPress }: {
   };
   return (
     <FeedbackPressable
-      accessibilityLabel={message.kind === 'video' ? 'Open video full screen' : 'Open photo full screen'}
+      accessibilityLabel={message.kind !== 'video' ? 'Open photo full screen'
+        : message.mediaStatus === 'processing' ? 'Video processing'
+        : message.mediaStatus === 'failed' ? 'Video failed'
+        : 'Open video full screen'}
       onPress={onPress}
       style={{ width: size, height: size, borderRadius: 12, backgroundColor: dm.surfaceStrong, overflow: 'hidden' }}
     >
@@ -196,11 +199,13 @@ function MediaThumb({ roomId, message, size, onPress }: {
       )}
       {message.kind === 'video' && (
         <>
-          <View style={{ position: 'absolute', right: 7, top: 7, width: 28, height: 28, borderRadius: 14, backgroundColor: 'rgba(0,0,0,0.62)', alignItems: 'center', justifyContent: 'center' }}>
-            <Play size={15} color="#FFFFFF" fill="#FFFFFF" />
-          </View>
+          {message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && (
+            <View style={{ position: 'absolute', right: 7, top: 7, width: 28, height: 28, borderRadius: 14, backgroundColor: 'rgba(0,0,0,0.62)', alignItems: 'center', justifyContent: 'center' }}>
+              <Play size={15} color="#FFFFFF" fill="#FFFFFF" />
+            </View>
+          )}
           <Text style={{ position: 'absolute', left: 7, bottom: 6, color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '800', includeFontPadding: true }}>
-            {message.mediaStatus === 'processing' ? 'Processing' : `${message.formatLabel ? `${message.formatLabel} · ` : ''}${durationLabel(message.durationMs)}`}
+            {message.mediaStatus === 'processing' ? 'Processing' : message.mediaStatus === 'failed' ? 'Failed' : `${message.formatLabel ? `${message.formatLabel} · ` : ''}${durationLabel(message.durationMs)}`}
           </Text>
         </>
       )}
@@ -437,30 +442,31 @@ export default function RoomProfile({
       nicknameBaseRef.current = {};
       return;
     }
+    const freshBases = Object.fromEntries(room.members.map(member => [member.userId, normalizeNickname(member.nickname)]));
     if (nicknameSeededRoomRef.current !== room.id) {
       nicknameSeededRoomRef.current = room.id;
-      nicknameBaseRef.current = Object.fromEntries(room.members.map(member => [member.userId, normalizeNickname(member.nickname)]));
-      setNicknameDrafts(Object.fromEntries(room.members.map(member => [member.userId, normalizeNickname(member.nickname)])));
+      nicknameBaseRef.current = freshBases;
+      setNicknameDrafts({ ...freshBases });
       return;
     }
-    setNicknameDrafts(current => {
-      let changed = false;
-      const next = { ...current };
-      for (const member of room.members) {
-        const base = nicknameBaseRef.current[member.userId];
-        const fresh = normalizeNickname(member.nickname);
-        if (base === undefined) {
-          nicknameBaseRef.current[member.userId] = fresh;
-          next[member.userId] = fresh;
-          changed = true;
-        } else if (normalizeNickname(next[member.userId]) === base && fresh !== base) {
-          nicknameBaseRef.current[member.userId] = fresh;
-          next[member.userId] = fresh;
-          changed = true;
-        }
-      }
-      return changed ? next : current;
-    });
+    const previousBases = nicknameBaseRef.current;
+    const memberIds = Object.keys(freshBases);
+    // Presence changes often replace the roster without changing nicknames.
+    // Do not normalize or copy the editor drafts on those updates.
+    if (Object.keys(previousBases).length === memberIds.length
+      && memberIds.every(id => previousBases[id] === freshBases[id])) return;
+    // Always follow the authoritative base, even if a user has an unsaved
+    // draft. Otherwise Save compares with an obsolete nickname after a
+    // remote edit, and reverting to that old name silently does nothing.
+    // Updating outside the state updater keeps the updater replay-safe.
+    nicknameBaseRef.current = freshBases;
+    setNicknameDrafts(current => Object.fromEntries(memberIds.map(id => {
+      const base = previousBases[id];
+      const draft = current[id];
+      return [id, base === undefined || normalizeNickname(draft) === base
+        ? freshBases[id] ?? ''
+        : draft ?? ''];
+    })));
   }, [me, room.id, room.members, visible]);
 
   const selectTab = useCallback((next: RoomLibraryKind) => {
@@ -565,8 +571,18 @@ export default function RoomProfile({
     }
   }, [me, messageAvailable, onToast, room.id]);
 
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
   const openVideo = useCallback((message: RoomMessage) => {
     if (!visibleRef.current || !mountedRef.current || roomIdRef.current !== room.id || ownerRef.current !== me || message.deleted || !isMessageAvailableRef.current(message.id)) return;
+    // Match the chat bubble: unprocessed or failed video previews cannot
+    // be played yet, and opening them only starts a doomed media request.
+    if (message.mediaStatus === 'processing' || message.mediaStatus === 'failed') {
+      onToastRef.current(message.mediaStatus === 'processing'
+        ? 'Preparing video preview. Try again shortly.'
+        : 'Video could not be processed. Please send it again.');
+      return;
+    }
     void hapticButtonPress();
     setVideoMessage(message);
   }, [me, room.id]);

@@ -1,6 +1,6 @@
 import { calendarDayNumber, localDate, parseLocalDate, shiftDate } from './dates';
 import { stepsKcal } from './nutrition';
-import type { AppSettingsState, FoodLog, Goals, Profile, WeightLog } from './types';
+import type { AppSettingsState, FoodLog, Goals, Macros, Profile, WeightLog } from './types';
 
 export type UnitSystem = AppSettingsState['unitSystem'];
 export type WaterUnit = AppSettingsState['waterUnit'];
@@ -494,6 +494,7 @@ export function homeNutrientValues(
   entries: readonly FoodLog[],
   goals: Goals,
   microRows: readonly { label: string; value: number; unit: string; rda: number; known: boolean; coveragePct?: number }[] = [],
+  macroTotals?: Macros,
 ): HomeNutrientValue[] {
   const labels = [...new Set(Array.isArray(selected) ? selected : [])].slice(0, 2);
   // The default dashboard has no extra selections; optional nutrients
@@ -520,6 +521,10 @@ export function homeNutrientValues(
     let source: { value: number | null; target: number; partial?: boolean };
     if (!isMacro && microSource) {
       source = microSource;
+    } else if (isMacro && macroTotals) {
+      // Home already computed the day's macros in the same row order.
+      const value = label === 'Protein' ? macroTotals.protein : label === 'Carbs' ? macroTotals.carbs : macroTotals.fat;
+      source = { value, target: targetValue ?? meta.target, partial: false };
     } else if (isMacro || targetValue !== undefined) {
       let value = 0;
       let known = 0;

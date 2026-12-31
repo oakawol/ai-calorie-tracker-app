@@ -1,6 +1,6 @@
 import { useStableAnimatedValue } from '../useStableAnimatedValue';
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -604,10 +604,12 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
   }, [query]);
 
   const changeQuery = (value: string) => {
-    if (value.trim() !== queryRef.current.trim()) packagedRequestRef.current = null;
+    if (value.trim() !== queryRef.current.trim()) {
+      packagedRequestRef.current = null;
+      setPackaged(current => current.length ? [] : current);
+    }
     queryRef.current = value;
     setQuery(value);
-    setPackaged(current => current.length ? [] : current);
   };
 
   const hasSearch = Boolean(normalizeFoodName(debouncedQuery));
@@ -764,8 +766,22 @@ export default function LogScreen() {
   const [busy, setBusy] = useState(false);
   const addingRef = useRef(false);
   const addingSessionRef = useRef(0);
-  const savedAddGuardRef = useRef(createTapGuard());
-  const [savedAddingIds, setSavedAddingIds] = useState<ReadonlySet<string>>(new Set());
+  const savedAddScope = useMemo(() => ({ owner: n.user?.id, guard: createTapGuard() }), [n.user?.id]);
+  const savedAddView = useMemo(() => ({ scope: savedAddScope, date: n.selectedDate, meal, mode }), [savedAddScope, n.selectedDate, meal, mode]);
+  const savedAddViewRef = useRef<typeof savedAddView | null>(null);
+  useLayoutEffect(() => {
+    savedAddViewRef.current = savedAddView;
+    return () => { savedAddViewRef.current = null; };
+  }, [savedAddView]);
+  const [savedPending, setSavedPending] = useState<{ scope: typeof savedAddScope; keys: ReadonlySet<string> } | null>(null);
+  const savedAddPrefix = n.selectedDate + ':' + meal + ':';
+  const savedAddingIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (savedPending?.scope === savedAddScope) {
+      for (const key of savedPending.keys) if (key.startsWith(savedAddPrefix)) ids.add(key.slice(savedAddPrefix.length));
+    }
+    return ids;
+  }, [savedPending, savedAddScope, savedAddPrefix]);
   const previewSessionRef = useRef(0);
   const busySessionRef = useRef(0);
   const previewFingerprintRef = useRef('');
@@ -1009,11 +1025,21 @@ export default function LogScreen() {
   }, [entries]);
   const entriesWaterFloor = useMemo(() => waterIsFloor(entries), [entries]);
 
-  const combinedSavedRoutines = useMemo(() => n.savedFoods.flatMap(routine => {
-    if (routine.foods.length < 2) return [];
-    try { return [{ routine, combined: combineFoods(routine.name, routine.foods) }]; } catch { return []; }
-  }), [n.savedFoods]);
-  const findSavedRoutine = useMemo(() => createSavedFoodLookup(n.savedFoods, combinedSavedRoutines), [combinedSavedRoutines, n.savedFoods]);
+  const findSavedRoutine = useMemo(() => {
+    // The diary does not need a saved-food search index until a food row or
+    // preview actually asks whether a food is saved.
+    let lookup: ReturnType<typeof createSavedFoodLookup> | undefined;
+    return (item: Food) => {
+      if (!lookup) {
+        const combined = n.savedFoods.flatMap(routine => {
+          if (routine.foods.length < 2) return [];
+          try { return [{ routine, combined: combineFoods(routine.name, routine.foods) }]; } catch { return []; }
+        });
+        lookup = createSavedFoodLookup(n.savedFoods, combined);
+      }
+      return lookup(item);
+    };
+  }, [n.savedFoods]);
   // Quantity parsing reads serving text with many patterns.
   // Food identity keeps that work off every preview render.
   const baseQuantity = useMemo(
@@ -2070,15 +2096,25 @@ export default function LogScreen() {
       renderFoodRow={foodRow}
       savedAddingIds={savedAddingIds}
       onAddSaved={routine => {
-        const key = routine.id + ':' + n.selectedDate + ':' + meal;
-        if (!savedAddGuardRef.current.tryStart(key)) return;
+        const key = savedAddPrefix + routine.id;
+        if (savedAddViewRef.current !== savedAddView || !savedAddScope.guard.tryStart(key)) return;
         void hapticStrongSelection(); setMessage('');
-        setSavedAddingIds(current => new Set(current).add(routine.id));
+        setSavedPending(current => {
+          if (savedAddViewRef.current?.scope !== savedAddScope) return current;
+          return { scope: savedAddScope, keys: new Set(current?.scope === savedAddScope ? current.keys : []).add(key) };
+        });
         void n.addSavedFood(routine.id, n.selectedDate, { meal })
-          .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'))
+          .catch(error => {
+            if (savedAddViewRef.current === savedAddView) setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.');
+          })
           .finally(() => {
-            savedAddGuardRef.current.finish(key);
-            setSavedAddingIds(current => { const next = new Set(current); next.delete(routine.id); return next; });
+            savedAddScope.guard.finish(key);
+            if (savedAddViewRef.current?.scope !== savedAddScope) return;
+            setSavedPending(current => {
+              if (savedAddViewRef.current?.scope !== savedAddScope || current?.scope !== savedAddScope || !current.keys.has(key)) return current;
+              const keys = new Set(current.keys); keys.delete(key);
+              return keys.size ? { scope: savedAddScope, keys } : null;
+            });
           });
       }}
       onManual={() => setMode('QuickAdd')}

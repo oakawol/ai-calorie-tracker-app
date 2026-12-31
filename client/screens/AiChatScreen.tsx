@@ -71,7 +71,7 @@ import { useNutritionPick, useNutritionStoreValue } from '../../src/store';
 import { hapticButtonPress, hapticDelete, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import { microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
-import { formatWaterMl, formatWaterPairMl, formatWeightKg, isValidWeightKg } from '../../shared/appSettingsLogic';
+import { formatWaterMl, formatWaterPairMl, formatWeightKg, isValidWeightKg, weightHistoryBounds } from '../../shared/appSettingsLogic';
 import { journeyProgress } from '../../shared/journeyProgress';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
@@ -528,6 +528,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [weather, setWeather] = useState<IndoreWeather | null>(() => peekIndoreWeather());
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [historyLoadError, setHistoryLoadError] = useState('');
   const loadingMoreRef = useRef(false);
   const loadingMoreTokenRef = useRef(0);
   const scrollRef = useRef<FlatList<{ message: ChatMessage; day: string; showDay: boolean }> | null>(null);
@@ -769,6 +770,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     voiceHandledActionAtRef.current = 0;
     lastAssistantMessageIdRef.current = null;
     setHasMoreHistory(false);
+    setHistoryLoadError('');
     setLoading(false);
     loadingMoreTokenRef.current += 1;
     setLoadingMore(false);
@@ -875,6 +877,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setDrawer(false);
     setLoading(true);
     setHasMoreHistory(false);
+    setHistoryLoadError('');
     loadingMoreTokenRef.current += 1;
     setLoadingMore(false);
     loadingMoreRef.current = false;
@@ -905,21 +908,32 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     const loadingMoreToken = loadingMoreTokenRef.current + 1;
     loadingMoreTokenRef.current = loadingMoreToken;
     setLoadingMore(true);
+    setHistoryLoadError('');
     const targetId = activeId;
     const ownerAtLoad = ownerRef.current;
     const intentAtLoad = conversationIntentRef.current;
     const before = messages[0]!.createdAt;
     const beforeId = messages[0]!.id;
+    const currentRequest = () => activeIdRef.current === targetId && ownerRef.current === ownerAtLoad
+      && conversationIntentRef.current === intentAtLoad && loadingMoreTokenRef.current === loadingMoreToken;
     try {
       const result = await oracleChatConversationMessages(targetId, { limit: 20, before, beforeId });
-      if (activeIdRef.current !== targetId || ownerRef.current !== ownerAtLoad
-        || conversationIntentRef.current !== intentAtLoad || loadingMoreTokenRef.current !== loadingMoreToken) return;
+      if (!currentRequest()) return;
+      if (result.hasMore) {
+        // An empty or entirely repeated page cannot advance the cursor.
+        // Pause automatic pagination and make the failure retryable.
+        const known = new Set(messages.map(message => message.id));
+        if (!result.messages.some(message => message.createdAt <= before && !known.has(message.id))) {
+          throw new Error('Earlier history did not advance.');
+        }
+      }
       setHasMoreHistory(result.hasMore);
       if (result.messages.length) {
-        setMessages(current => mergeChatMessages(result.messages, current));
+        setMessages(current => activeIdRef.current === targetId && ownerRef.current === ownerAtLoad
+          && conversationIntentRef.current === intentAtLoad ? mergeChatMessages(result.messages, current) : current);
       }
     } catch {
-      // Keep hasMoreHistory so the user can retry scrolling up.
+      if (currentRequest()) setHistoryLoadError('Could not load earlier messages. Tap to retry.');
     } finally {
       if (loadingMoreTokenRef.current === loadingMoreToken) {
         loadingMoreRef.current = false;
@@ -1013,30 +1027,23 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const { weights } = n;
   const { weight: profileWeight, startWeight: profileStartWeight } = n.profile;
   const { latestWeight, startWeight } = useMemo(() => {
-    // Linear max by date. Greater or equal keeps the last entry on a
-    // date tie, matching the stable ascending sort and its last item.
-    let latestWeightLog: (typeof weights)[number] | undefined;
-    let earliestWeightLog: (typeof weights)[number] | undefined;
-    for (const log of weights) {
-      if (log.date <= today) {
-        if (!latestWeightLog || log.date.localeCompare(latestWeightLog.date) >= 0) {
-          latestWeightLog = log;
-        }
-        if (isValidWeightKg(log.weight) && (!earliestWeightLog || log.date.localeCompare(earliestWeightLog.date) < 0)) {
-          earliestWeightLog = log;
-        }
-      }
-    }
-    const latestWeight = latestWeightLog?.weight ?? profileWeight;
+    // Match Progress and account sync: ignore invalid restored dates and
+    // weights while retaining the last valid same-day measurement.
+    const bounds = weightHistoryBounds(weights, today);
+    const latestWeight = bounds.last ?? profileWeight;
     const startWeight = isValidWeightKg(profileStartWeight)
       ? profileStartWeight
-      : earliestWeightLog?.weight ?? profileWeight;
+      : bounds.first ?? profileWeight;
     return { latestWeight, startWeight };
   }, [weights, profileWeight, profileStartWeight, today]);
 
+  // Step/goal/profile changes aren't food or water diary changes.
+  // Keep those expensive diary totals independently memoized.
+  const todayMacros = useMemo(() => sumMacros(todayMicro.todayLogs), [todayMicro.todayLogs]);
+  const todayWaterMl = useMemo(() => waterTotalMlForDay(n.waterLogs, todayMicro.todayLogs, today),
+    [n.waterLogs, todayMicro.todayLogs, today]);
+  const todayWaterFloor = useMemo(() => waterIsFloor(todayMicro.todayLogs), [todayMicro.todayLogs]);
   const { coachSummary, coachJourneyDone } = useMemo(() => {
-    const todayLogs = todayMicro.todayLogs;
-    const todayMacros = sumMacros(todayLogs);
     // A custom profile goal wins over a stale saved goal, the
     // same source Home uses.
     const fiberGoal = resolveFiberGoalG(n.profile, n.goals);
@@ -1051,9 +1058,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       fiberCoveragePct: todayMicro.todayLogs.length
         ? todayMicro.summary.rows.find(item => item.key === 'fiber_g')?.coveragePct ?? 0
         : 100,
-      waterMl: waterTotalMlForDay(n.waterLogs, n.logs, today),
+      waterMl: todayWaterMl,
       waterGoalMl: waterGoal,
-      waterIsFloor: waterIsFloor(todayLogs),
+      waterIsFloor: todayWaterFloor,
       steps,
       stepsGoal: n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000,
       weightKg: latestWeight,
@@ -1064,7 +1071,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       coachSummary: summary,
       coachJourneyDone: journeyProgress(startWeight, latestWeight, n.profile.targetWeight, n.profile.goal),
     };
-  }, [n.goals, n.logs, n.profile, n.streak.current, n.waterLogs, latestWeight, startWeight, steps, today, todayMicro]);
+  }, [n.goals, n.profile, n.streak.current, latestWeight, startWeight, steps, todayMicro, todayMacros, todayWaterMl, todayWaterFloor]);
 
   // The empty list becomes inverted after the first send. Read the committed
   // orientation on the frame, rather than closing over the old message count.
@@ -1141,6 +1148,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       setActionCards({});
       setVoiceActionMessageId(null);
       setHasMoreHistory(false);
+      setHistoryLoadError('');
       setFailedSend(null);
       setPhoto(null);
       composerRef.current?.clear();
@@ -2524,13 +2532,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       {hasMoreHistory ? (
         <FeedbackPressable
           accessibilityRole="button"
-          accessibilityLabel="Load earlier messages"
+          accessibilityLabel={historyLoadError ? 'Retry earlier messages' : 'Load earlier messages'}
           disabled={loadingMore}
           onPress={handleLoadEarlierMessages}
           style={{ alignSelf: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 8 }}
         >
           {loadingMore && <ActivityIndicator size="small" color={C.coral} />}
-          <Text style={[s.sub, { fontSize: 12, fontWeight: '800' }]}>{loadingMore ? 'Loading earlier messages…' : 'Load earlier messages'}</Text>
+          <Text style={[s.sub, { fontSize: 12, fontWeight: '800' }]}>{loadingMore ? 'Loading earlier messages…' : historyLoadError ? 'Retry earlier messages' : 'Load earlier messages'}</Text>
         </FeedbackPressable>
       ) : (
         <CoachPlanHeader themeMode={themeMode} coachSummary={coachSummary} journeyDone={coachJourneyDone} compactChat={compactChat} busy={busy} onQuickAction={handleQuickAction} />
@@ -2554,7 +2562,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         </Card>
       )}
     </View>
-  )), [busy, coachJourneyDone, coachSummary, compactChat, error, failedSend, handleLoadEarlierMessages, handleRetryFailedSend, hasMoreHistory, isInverted, loadingMore, reducedMotion, screenFocused, signedIn, themeMode, thinkingVolume]);
+  )), [busy, coachJourneyDone, coachSummary, compactChat, error, failedSend, handleLoadEarlierMessages, handleRetryFailedSend, hasMoreHistory, historyLoadError, isInverted, loadingMore, reducedMotion, screenFocused, signedIn, themeMode, thinkingVolume]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const memoriesEmptyElement = useMemo(() => <Text style={s.sub}>No memories yet. Tell your coach what to remember, or add one here.</Text>, [themeMode]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2661,7 +2669,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         windowSize={Platform.OS === 'android' ? 3 : 5}
         updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}
         removeClippedSubviews={false}
-        onEndReached={isInverted && hasMoreHistory ? handleLoadEarlierMessages : undefined}
+        onEndReached={isInverted && hasMoreHistory && !historyLoadError ? handleLoadEarlierMessages : undefined}
         onEndReachedThreshold={0.2}
         ListHeaderComponent={listHeader}
         ListFooterComponent={listFooter}
@@ -2897,6 +2905,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
                       setActionCards({});
                       setVoiceActionMessageId(null);
                       setHasMoreHistory(false);
+                      setHistoryLoadError('');
                       setFailedSend(null);
                     }
                     if (coachMenuSessionRef.current === session) closeCoachMenu();

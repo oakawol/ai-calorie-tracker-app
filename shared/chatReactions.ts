@@ -83,8 +83,14 @@ export function albumCanonicalMessage<T extends AlbumMessageLike>(messages: read
 // One reaction per person wins, taken from the lowest album index they
 // reacted on, so reacting to two photos never counts one person twice.
 export function aggregateAlbumReactions<T extends AlbumMessageLike>(messages: readonly T[]): ChatReactionLike[] {
-  if (!messages.some(message => message.reactions?.some(reaction => reaction.emoji))) return [];
-  const ordered = [...messages].sort((a, b) => (
+  // An album often has one reacted tile out of many. Unreacted tiles
+  // cannot contribute to the aggregate or alter per-user precedence.
+  let ordered: T[] | undefined;
+  for (const message of messages) {
+    if (message.reactions?.some(reaction => reaction.emoji)) (ordered ??= []).push(message);
+  }
+  if (!ordered) return [];
+  ordered.sort((a, b) => (
     (a.albumIndex ?? Number.MAX_SAFE_INTEGER) - (b.albumIndex ?? Number.MAX_SAFE_INTEGER)
     || a.createdAt - b.createdAt
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)

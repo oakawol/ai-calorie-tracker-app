@@ -147,7 +147,9 @@ export async function preparePhotoBase64(
       if (!compressed.base64) throw new Error(PHOTO_FORMAT_ERROR);
       return stripJpegMetadataBase64(compressed.base64);
     }
-    const normalized = await prepareOrientedPhoto(uri, { exif, quality: 1 });
+    // Orientation was already read above. Unknown dimensions still
+    // require a normalization pass, but not another EXIF/file read.
+    const normalized = await manipulateAsync(uri, actions, { compress: 1, format: SaveFormat.JPEG });
     generatedUris.add(normalized.uri);
     const resize = normalized.width > 0 && normalized.height > 0
       ? mealPhotoResize(normalized.width, normalized.height, maxSide)

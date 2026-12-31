@@ -64,20 +64,36 @@ const RoomVideoTimeline = React.memo(function RoomVideoTimeline({
   const lastSeekAtRef = useRef(0);
   const lastStalledRef = useRef(false);
 
+  const lastDurationRef = useRef(durationFallbackSeconds);
+  const syncDuration = useCallback(() => {
+    const nativeDuration = player.duration;
+    const nextDuration = Number.isFinite(nativeDuration) && nativeDuration > 0
+      ? nativeDuration : durationFallbackSeconds;
+    if (nextDuration !== lastDurationRef.current) {
+      lastDurationRef.current = nextDuration;
+      setDuration(nextDuration);
+    }
+    return nextDuration;
+  }, [durationFallbackSeconds, player]);
+
   useEffect(() => {
-    setDuration(durationFallbackSeconds);
-    setCurrentTime(0);
-    setBufferedPosition(0);
+    // Metadata may arrive after playback starts (or while paused).
+    // Reset only for a different player, not for a fallback duration update.
+    const nativeTime = player.currentTime;
+    const nativeBuffered = player.bufferedPosition;
+    setCurrentTime(Number.isFinite(nativeTime) ? Math.max(0, nativeTime) : 0);
+    setBufferedPosition(Number.isFinite(nativeBuffered) ? Math.max(0, nativeBuffered) : 0);
     if (lastStalledRef.current) {
       lastStalledRef.current = false;
       onBufferingChange(false);
     }
-  }, [durationFallbackSeconds, onBufferingChange, player]);
+  }, [onBufferingChange, player]);
+  useEffect(() => { syncDuration(); }, [syncDuration]);
 
   useEffect(() => {
     const subscriptions = [
       player.addListener('statusChange', ({ status: nextStatus }) => {
-        if (player.duration > 0) setDuration(player.duration);
+        syncDuration();
         if (nextStatus === 'error' || nextStatus === 'idle' || nextStatus === 'loading') {
           if (lastStalledRef.current) {
             lastStalledRef.current = false;
@@ -86,18 +102,22 @@ const RoomVideoTimeline = React.memo(function RoomVideoTimeline({
         }
       }),
       player.addListener('timeUpdate', ({ currentTime: nextTime, bufferedPosition: nextBuffered }) => {
-        if (!scrubbingRef.current) setCurrentTime(nextTime);
-        setBufferedPosition(prev => Math.abs(prev - nextBuffered) < 0.2 ? prev : nextBuffered);
-        const nextDur = player.duration > 0 ? player.duration : durationFallbackSeconds;
-        if (player.duration > 0) setDuration(player.duration);
-        const stalled = nextDur > 0 && nextTime < nextDur - 0.5 && nextBuffered >= 0 && nextBuffered < nextTime + 0.2;
+        // Keep non-finite native samples out of percentage styles.
+        if (!scrubbingRef.current && Number.isFinite(nextTime)) setCurrentTime(Math.max(0, nextTime));
+        if (Number.isFinite(nextBuffered)) {
+          const buffered = Math.max(0, nextBuffered);
+          setBufferedPosition(prev => Math.abs(prev - buffered) < 0.2 ? prev : buffered);
+        }
+        const nextDur = syncDuration();
+        const stalled = Number.isFinite(nextTime) && Number.isFinite(nextBuffered)
+          && nextDur > 0 && nextTime < nextDur - 0.5 && nextBuffered >= 0 && nextBuffered < nextTime + 0.2;
         if (stalled !== lastStalledRef.current) {
           lastStalledRef.current = stalled;
           onBufferingChange(stalled);
         }
       }),
       player.addListener('playToEnd', () => {
-        setCurrentTime(player.duration > 0 ? player.duration : durationFallbackSeconds);
+        setCurrentTime(syncDuration());
         if (lastStalledRef.current) {
           lastStalledRef.current = false;
           onBufferingChange(false);
@@ -105,7 +125,7 @@ const RoomVideoTimeline = React.memo(function RoomVideoTimeline({
       }),
     ];
     return () => { subscriptions.forEach(subscription => subscription.remove()); };
-  }, [durationFallbackSeconds, onBufferingChange, player, scrubbingRef]);
+  }, [onBufferingChange, player, scrubbingRef, syncDuration]);
 
   const updateScrub = useCallback((event: GestureResponderEvent, commit: boolean) => {
     if (!scrubbingRef.current) return false;
@@ -252,14 +272,18 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
     setSpeedFlash(nextSpeed);
     setCenterIcon(icon);
-    flashTimerRef.current = setTimeout(() => {
+    const timer = setTimeout(() => {
+      if (flashTimerRef.current !== timer) return;
+      flashTimerRef.current = null;
       setSpeedFlash(null);
       setCenterIcon(null);
     }, 650);
+    flashTimerRef.current = timer;
   }, []);
 
   useEffect(() => () => {
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = null;
   }, []);
 
   useEffect(() => {
@@ -456,6 +480,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   const [source, setSource] = useState<VideoSource | null>(null);
   const [videoModule, setVideoModule] = useState<VideoModule | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveError, setSaveError] = useState('');
   const [progress, setProgress] = useState<RoomVideoSaveProgress>({ writtenBytes: 0, totalBytes: 0, fraction: 0 });
@@ -506,6 +531,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
     const task = startRoomVideoSave(roomId, current, next => {
       if (!isCurrent()) return;
       setProgress(currentProgress => {
+        if (!isCurrent()) return currentProgress;
         const percentChanged = Math.round(currentProgress.fraction * 100) !== Math.round(next.fraction * 100);
         const sizeChanged = Math.abs(currentProgress.writtenBytes - next.writtenBytes) >= 262144;
         return percentChanged || sizeChanged || next.fraction >= 1 ? next : currentProgress;
@@ -572,7 +598,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
         .catch(() => { if (alive) setLoadError('Video could not be opened.'); });
     }
     return () => { alive = false; };
-  }, [messageKey, roomId, sourceKey, session]);
+  }, [loadAttempt, messageKey, roomId, sourceKey, session]);
 
   const maybeAutoSave = useCallback(() => {
     if (!modalShownRef.current || !session.isOpen() || !messageKey || !autoSave
@@ -589,9 +615,14 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
 
   useEffect(() => {
     if (saveState !== 'saved' && saveState !== 'saved-preview') return;
-    const timer = setTimeout(() => setSaveState('idle'), 2600);
+    const generation = session.generation();
+    const key = messageKey;
+    const timer = setTimeout(() => {
+      setSaveState(current => session.isOpen() && session.generation() === generation
+        && keyRef.current === key && current === saveState ? 'idle' : current);
+    }, 2600);
     return () => clearTimeout(timer);
-  }, [saveState]);
+  }, [messageKey, saveState, session]);
 
   const close = useCallback(() => {
     if (!session.isOpen()) return;
@@ -670,7 +701,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
             key={sourceKey}
             source={source}
             module={videoModule}
-            durationFallbackSeconds={Math.max(0, (message.durationMs || 0) / 1000)}
+            durationFallbackSeconds={Number.isFinite(message.durationMs) ? Math.max(0, (message.durationMs || 0) / 1000) : 0}
             bottomInset={insets.bottom}
             scrubbingRef={scrubbingRef}
             onRetrySource={retrySource}
@@ -681,6 +712,15 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
             <Text style={{ color: dark ? '#FFFFFF' : '#111111', fontSize: 15, lineHeight: 21, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>
               {(sourceIsCurrent && loadError) || 'Loading video'}
             </Text>
+            {!!message && sourceIsCurrent && !!loadError && (
+              <FeedbackPressable accessibilityLabel="Retry loading video" onPress={() => {
+                if (!session.isOpen() || keyRef.current !== messageKey) return;
+                setLoadError('');
+                setLoadAttempt(value => value + 1);
+              }} style={{ minHeight: 46, borderRadius: 16, backgroundColor: '#FFA637', paddingHorizontal: 24, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: '#2D1E05', fontSize: 16, fontWeight: '800' }}>Try again</Text>
+              </FeedbackPressable>
+            )}
           </View>
         )}
 
