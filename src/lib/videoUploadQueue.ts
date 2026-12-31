@@ -6,6 +6,7 @@ import {
   VIDEO_UPLOAD_PART_BYTES,
   VIDEO_UPLOAD_SOURCE_MAX_BYTES,
   isPermanentVideoUploadStatus,
+  normalizeReceivedParts,
   parseVideoUploadRecords,
   videoUploadPartCount,
   type VideoUploadRecord,
@@ -147,6 +148,10 @@ async function commitNewVideoRecord(record: VideoUploadRecord): Promise<void> {
     }
     const records = recordsByAccount.get(accountId) ?? [];
     const payload = encodeVideoQueue(accountId, [...records, record]);
+    let previousRaw: string | null | undefined;
+    try {
+      previousRaw = await AsyncStorage.getItem(storageKey(accountId));
+    } catch { /* fall back to structural absence check if pre-write read fails */ }
     try {
       await AsyncStorage.setItem(storageKey(accountId), payload);
     } catch {
@@ -155,10 +160,14 @@ async function commitNewVideoRecord(record: VideoUploadRecord): Promise<void> {
       try {
         const raw = await AsyncStorage.getItem(storageKey(accountId));
         confirmedSaved = raw === payload;
-        const parsed: unknown = raw === null ? [] : JSON.parse(raw);
-        confirmedAbsent = Array.isArray(parsed)
-          && parsed.every(item => item && typeof item === 'object' && typeof item.clientMessageId === 'string')
-          && !parsed.some(item => item.clientMessageId === record.clientMessageId);
+        if (!confirmedSaved && previousRaw !== undefined && raw === previousRaw) {
+          confirmedAbsent = true;
+        } else if (!confirmedSaved) {
+          const parsed: unknown = raw === null ? [] : JSON.parse(raw);
+          confirmedAbsent = Array.isArray(parsed)
+            && parsed.every(item => item && typeof item === 'object' && typeof item.clientMessageId === 'string')
+            && !parsed.some(item => item.clientMessageId === record.clientMessageId);
+        }
       } catch { /* an ambiguous storage failure is not proof of absence */ }
       if (!confirmedSaved) {
         if (!confirmedAbsent && !clearedVideoAccounts.has(accountId)) {
@@ -325,32 +334,44 @@ async function api(
   init: RequestInit = {},
   timeoutMs = VIDEO_API_TIMEOUT_MS,
   beforeDispatch?: () => void,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   if (!isCurrentAccount(accountId)) throw new Error('account_changed');
+  if (signal?.aborted) throw new Error('upload_aborted');
   // Secure storage may never settle after a foreground transition. Bound
   // that wait separately: the long completion deadline is only for server
   // processing. A token arriving after the race cannot start a stale fetch.
   let tokenTimer: ReturnType<typeof setTimeout> | undefined;
+  let onTokenAbort: (() => void) | undefined;
   let token: string | null;
   try {
     token = await Promise.race([
       oracleSessionToken(),
       new Promise<never>((_, reject) => {
         tokenTimer = setTimeout(() => reject(new Error('Session storage took too long. Your video upload will retry.')), VIDEO_API_TIMEOUT_MS);
+        if (signal) {
+          onTokenAbort = () => reject(new Error('upload_aborted'));
+          if (signal.aborted) onTokenAbort();
+          else signal.addEventListener('abort', onTokenAbort, { once: true });
+        }
       }),
     ]);
   } finally {
     if (tokenTimer !== undefined) clearTimeout(tokenTimer);
+    if (signal && onTokenAbort) signal.removeEventListener('abort', onTokenAbort);
   }
   if (!isCurrentAccount(accountId)) throw new Error('account_changed');
+  if (signal?.aborted) throw new Error('upload_aborted');
   if (!token) throw new Error('Sign in again.');
   // The user can pause/cancel while SecureStore is resolving. Check in
   // the same turn as fetch, not only before entering the token wait.
   beforeDispatch?.();
+  if (signal?.aborted) throw new Error('upload_aborted');
   let response: Response;
   let body: Record<string, unknown>;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       // Native fetch or JSON readers may ignore abort. Reject the
@@ -358,6 +379,14 @@ async function api(
       reject(new Error('Your video upload will resume automatically when internet returns.'));
       try { controller.abort(); } catch { /* deadline already settled */ }
     }, timeoutMs);
+    if (signal) {
+      onAbort = () => {
+        reject(new Error('upload_aborted'));
+        try { controller.abort(); } catch { /* abort already settled */ }
+      };
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
   });
   try {
     ({ response, body } = await Promise.race([(async () => {
@@ -376,9 +405,11 @@ async function api(
       return { response: result, body: videoResponseObject(parsed) };
     })(), deadline]));
   } catch {
+    if (signal?.aborted) throw new Error('upload_aborted');
     throw new Error('Your video upload will resume automatically when internet returns.');
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
   }
   if (!response.ok) {
     const error = new Error(typeof body.error === 'string' ? body.error : 'Video upload could not continue.') as Error & {
@@ -403,7 +434,7 @@ function requireSendableVideo(record: VideoUploadRecord): void {
   if (live.pausedByUser) throw new Error('paused');
 }
 
-async function createSession(record: VideoUploadRecord): Promise<{ uploadId: string; partUrls: string[]; receivedParts: number[] }> {
+async function createSession(record: VideoUploadRecord, signal?: AbortSignal): Promise<{ uploadId: string; partUrls: string[]; receivedParts: number[] }> {
   if (!isCurrentAccount(record.accountId)) throw new Error('account_changed');
   const body = await api(record.accountId, `/rooms/${record.roomId}/messages/video-uploads`, {
     method: 'POST',
@@ -420,7 +451,7 @@ async function createSession(record: VideoUploadRecord): Promise<{ uploadId: str
       lensStash: record.lensStash,
       quality: record.quality,
     }),
-  }, VIDEO_API_TIMEOUT_MS, () => requireSendableVideo(record));
+  }, VIDEO_API_TIMEOUT_MS, () => requireSendableVideo(record), signal);
   if (body.state === 'complete') {
     const message = body.message as { id?: string } | undefined;
     // A cancel during session creation can meet an already
@@ -616,7 +647,7 @@ async function finishRecord(record: VideoUploadRecord, messageId?: string): Prom
   return true;
 }
 
-async function completeOnServer(record: VideoUploadRecord): Promise<void> {
+async function completeOnServer(record: VideoUploadRecord, signal?: AbortSignal): Promise<void> {
   if (!isCurrentAccount(record.accountId)) throw new Error('account_changed');
   if (!record.uploadId) throw new Error('Video upload session is missing.');
   // A cancel that landed while parts were uploading must not be
@@ -650,7 +681,7 @@ async function completeOnServer(record: VideoUploadRecord): Promise<void> {
     const body = await api(record.accountId, `/rooms/${record.roomId}/video-uploads/${record.uploadId}/complete`, {
       method: 'POST',
       body: '{}',
-    }, VIDEO_COMPLETE_TIMEOUT_MS, () => requireSendableVideo(record));
+    }, VIDEO_COMPLETE_TIMEOUT_MS, () => requireSendableVideo(record), signal);
     const message = body.message as { id?: string } | undefined;
     // A cancel during the complete request cannot stop the
     // server finishing. The finish guard unsends the landed
@@ -712,7 +743,7 @@ function scheduleRetry(record: VideoUploadRecord): void {
 // failed state and no timer. Account changes leave the record as
 // it was so the owning account can resume it later.
 async function failRecord(record: VideoUploadRecord, error: unknown): Promise<void> {
-  if (error instanceof Error && (error.message === 'already_complete' || error.message === 'account_changed' || error.message === 'cancelled' || error.message === 'paused')) return;
+  if (error instanceof Error && (error.message === 'already_complete' || error.message === 'account_changed' || error.message === 'cancelled' || error.message === 'paused' || error.message === 'upload_aborted')) return;
   if (!isCurrentAccount(record.accountId)) return;
   // A cancelled, removed or paused record must not come back as
   // failed with a retry timer behind it.
@@ -748,11 +779,8 @@ function videoPartBytes(record: VideoUploadRecord, partNumber: number): number {
 }
 
 function receivedVideoBytes(record: VideoUploadRecord, receivedParts: number[]): number {
-  const unique = new Set<number>();
   let sum = 0;
-  for (const part of receivedParts) {
-    if (!Number.isInteger(part) || part < 1 || part > record.partCount || unique.has(part)) continue;
-    unique.add(part);
+  for (const part of normalizeReceivedParts(receivedParts, record.partCount)) {
     sum += Math.max(0, videoPartBytes(record, part));
   }
   return Math.max(0, Math.min(record.sourceBytes, sum));
@@ -921,7 +949,7 @@ async function runForegroundUpload(record: VideoUploadRecord, initialResetCount 
       if (isCancelledRecord(await currentRecord(current.accountId, current.clientMessageId))) {
         throw new Error('cancelled');
       }
-      const session = await createSession(current);
+      const session = await createSession(current, controller.signal);
       const live = await currentRecord(current.accountId, current.clientMessageId);
       if (isCancelledRecord(live)) {
         await deleteUploadSession(current, session.uploadId);
@@ -991,7 +1019,7 @@ async function runForegroundUpload(record: VideoUploadRecord, initialResetCount 
       }
       if (restartedSession) continue;
       try {
-        await completeOnServer(current);
+        await completeOnServer(current, controller.signal);
         return;
       } catch (error) {
         if (isExpiredVideoSession(error) && current.uploadId) {
@@ -1042,20 +1070,37 @@ function startForegroundUpload(record: VideoUploadRecord, initialResetCount = 0)
   const job = withUploadSlot(async () => {
     const live = await currentRecord(record.accountId, record.clientMessageId);
     if (!live || live.pausedByUser || live.state === 'done' || live.state === 'cancelled') return;
-    if (live.uploadId && live.receivedParts.length >= live.partCount) {
-      try { await completeOnServer(live); return; } catch (error) {
+    if (live.uploadId && normalizeReceivedParts(live.receivedParts, live.partCount).length >= live.partCount) {
+      const controller = new AbortController();
+      uploadControllers.set(live.clientMessageId, controller);
+      try {
+        await completeOnServer(live, controller.signal);
+        return;
+      } catch (error) {
         if (isExpiredVideoSession(error)) {
           if (initialResetCount >= MAX_EXPIRED_SESSION_RESETS
             || (live.expiredSessionResets ?? 0) >= MAX_TOTAL_EXPIRED_RESETS) throw error;
           const refreshed = await resetExpiredVideoSession(live);
-          if (refreshed) await runForegroundUpload(refreshed, 1);
+          if (refreshed) {
+            if (uploadControllers.get(live.clientMessageId) === controller) {
+              uploadControllers.delete(live.clientMessageId);
+            }
+            await runForegroundUpload(refreshed, 1);
+          }
           return;
         }
         if (!(error as { receivedParts?: number[] })?.receivedParts) throw error;
         const refreshed = await currentRecord(live.accountId, live.clientMessageId);
         if (!refreshed || refreshed.pausedByUser || refreshed.state === 'cancelled') return;
+        if (uploadControllers.get(live.clientMessageId) === controller) {
+          uploadControllers.delete(live.clientMessageId);
+        }
         await runForegroundUpload(refreshed, initialResetCount);
         return;
+      } finally {
+        if (uploadControllers.get(live.clientMessageId) === controller) {
+          uploadControllers.delete(live.clientMessageId);
+        }
       }
     }
     await runForegroundUpload(live, initialResetCount);
@@ -1289,7 +1334,7 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
             await finishRecord(record, messageId);
             continue;
           }
-          const receivedParts = Array.isArray(status.receivedParts) ? status.receivedParts as number[] : [];
+          const receivedParts = normalizeReceivedParts(status.receivedParts, record.partCount);
           const updated = await updateRecord(accountId, record.clientMessageId, {
             receivedParts,
             bytesUploaded: receivedVideoBytes(record, receivedParts),

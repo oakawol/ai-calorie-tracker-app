@@ -596,7 +596,7 @@ async function coachList<T>(
   const timeoutMs = 30_000;
   const started = performance.now();
   const token = cachedToken !== undefined ? cachedToken
-    : await boundedTransport(() => getToken(), timeoutMs).catch(error => {
+    : await oracleSessionToken(timeoutMs).catch(error => {
       if (error instanceof TransportInterrupted) throw new Error('Coach history took too long to load. Please try again.');
       throw error;
     });

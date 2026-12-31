@@ -4683,7 +4683,7 @@ function geminiInstallValid(token) {
 function secureInstallValid(token, tokenFile) {
   try {
     const saved = JSON.parse(fs.readFileSync(tokenFile, 'utf8'));
-    if (!token || saved.expiresAt < now()) return false;
+    if (!token || !Number.isFinite(Number(saved?.expiresAt)) || Number(saved.expiresAt) < now()) return false;
     const given = Buffer.from(sha(token));
     const expected = Buffer.from(String(saved.hash || ''));
     return given.length === expected.length && crypto.timingSafeEqual(given, expected);
@@ -12381,7 +12381,7 @@ const server = http.createServer(async (req, res) => {
           .get(roomId, user.id, clientMessageId);
         if (upload?.state === 'processing') return json(res, 503, { error: 'Video upload is finishing. Wait a moment.', retryable: true });
         upload = reconcileVideoUploadParts(upload);
-        if (!upload || upload.state !== 'uploading') {
+        if (!upload || upload.state !== 'uploading' || upload.total_bytes !== totalBytes) {
           const videoQuota = roomMediaQuotaDenied(roomId, user.id, totalBytes);
           if (videoQuota) return json(res, videoQuota.status, { error: videoQuota.error });
         }
@@ -12544,6 +12544,7 @@ const server = http.createServer(async (req, res) => {
           received = await streamRequestToFile(req, tempPath, ROOM_VIDEO_SOURCE_MAX_BYTES);
         } catch (error) {
           try { fs.unlinkSync(tempPath); } catch {}
+          if (videoLens?.overlayPath) { try { fs.unlinkSync(videoLens.overlayPath); } catch {} }
           if (error?.message === 'too large') return json(res, 413, { error: 'That video is over 500 MB. Send a smaller video.' });
           return json(res, 400, { error: 'The video upload did not finish. Please try again.' });
         }

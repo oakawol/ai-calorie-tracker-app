@@ -8,6 +8,7 @@ type Entry = {
   state: HomeGreetingState;
   loaded: boolean;
   durable: boolean;
+  after?: Promise<void>;
   load?: Promise<void>;
   write?: Promise<void>;
   pending?: HomeGreetingState | null;
@@ -29,12 +30,13 @@ export function createHomeGreetingSession(storage: Storage, random: () => number
   const get = (owner?: string) => {
     const key = homeGreetingStorageKey(owner);
     const found = entries.get(key);
-    if (found) { entries.delete(key); entries.set(key, found); return found; }
+    if (found && !found.retired) { entries.delete(key); entries.set(key, found); return found; }
+    const after = found?.write;
     for (const [oldKey, item] of entries) {
       if (entries.size < MAX_CACHED_ACCOUNTS) break;
       if (!item.load && !item.write && !item.retired && !item.launch) entries.delete(oldKey);
     }
-    const entry: Entry = { key, state: emptyHomeGreetingState(), loaded: false, durable: false, retired: false };
+    const entry: Entry = { key, state: emptyHomeGreetingState(), loaded: false, durable: false, after, retired: false };
     entries.set(key, entry);
     return entry;
   };
@@ -46,7 +48,15 @@ export function createHomeGreetingSession(storage: Storage, random: () => number
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const result = await Promise.race([
-          Promise.resolve().then(() => storage.getItem(entry.key)).then(raw => ({ ok: true as const, raw }), () => ({ ok: false as const })),
+          (async () => {
+            if (entry.after) {
+              await entry.after.catch(() => undefined);
+              entry.after = undefined;
+            }
+            if (entry.retired) return { ok: false as const };
+            const raw = await storage.getItem(entry.key);
+            return { ok: true as const, raw };
+          })().catch(() => ({ ok: false as const })),
           new Promise<{ ok: false }>(resolve => { timer = setTimeout(() => resolve({ ok: false }), deadlineMs); }),
         ]);
         if (entry.retired) return;
@@ -64,6 +74,10 @@ export function createHomeGreetingSession(storage: Storage, random: () => number
   const drain = (entry: Entry) => {
     if (entry.write) return;
     const task = (async () => {
+      if (entry.after) {
+        await entry.after.catch(() => undefined);
+        entry.after = undefined;
+      }
       while (entry.pending !== undefined) {
         const payload = entry.pending;
         entry.pending = undefined;
@@ -112,7 +126,7 @@ export function createHomeGreetingSession(storage: Storage, random: () => number
       return true;
     },
     clear(owner: string) {
-      const entry = get(owner);
+      const entry = entries.get(homeGreetingStorageKey(owner)) ?? get(owner);
       entry.launch = undefined;
       entry.retired = true;
       entry.state = emptyHomeGreetingState();

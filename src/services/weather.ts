@@ -110,8 +110,11 @@ export function getIndoreWeather(force = false): Promise<WeatherData> {
   // A resume or timer tick during an explicit refresh shares that fresh
   // result instead of making an older cached reading look current again.
   if (inFlight && (!force || inFlight.force)) return inFlight.job;
-  if (!force && memory && Date.now() - memory.fetchedAt < WEATHER_MEMORY_MS) {
-    return Promise.resolve(memory.weather);
+  if (!force && memory) {
+    const age = Date.now() - memory.fetchedAt;
+    if (age >= 0 && age < WEATHER_MEMORY_MS) {
+      return Promise.resolve(memory.weather);
+    }
   }
   const previous = inFlight && force && !inFlight.force ? inFlight : null;
   const controller = new AbortController();

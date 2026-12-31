@@ -182,7 +182,7 @@ function memoryKey(accountId: string, roomId: string, kind: ChatMediaCacheKind, 
 
 // Chat rows ask synchronously for different thumbnails from the same folder.
 // Share filename metadata only for this JS turn. Never retain media bytes or a
-// persistent filesystem snapshot. Bound both directories and entries on a burst.
+// persistent filesystem snapshot. Bound cached directories on a burst.
 type LookupEntry = { file: File; parsed: ParsedChatMediaCacheFile; order: number };
 const burstIndexes = new Map<string, Map<string, LookupEntry[]>>();
 let burstClearScheduled = false;
@@ -223,14 +223,14 @@ function storedFile(
     try {
       for (const [order, file] of files.entries()) {
         const parsed = lookupFileName(file.name);
-        if (!parsed || (files.length > 256 && !identities.includes(parsed.identity))) continue;
+        if (!parsed) continue;
         const entry = { file, parsed, order };
         const group = index.get(parsed.identity);
         if (group) group.push(entry);
         else index.set(parsed.identity, [entry]);
       }
     } catch { return undefined; }
-    if (files.length <= 256 && burstIndexes.size < 4) {
+    if (burstIndexes.size < 4) {
       burstIndexes.set(key, index);
       if (!burstClearScheduled) {
         burstClearScheduled = true;

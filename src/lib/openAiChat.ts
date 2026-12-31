@@ -7,6 +7,7 @@ export interface OpenAiChatResult {
   ok: boolean;
   status: number;
   text: string;
+  tooLarge?: boolean;
 }
 
 /**
@@ -128,18 +129,25 @@ export async function fetchOpenAiChatCompletions(input: {
     // Only a 400 body is read, and only to look for the token
     // field name. Other error bodies stay unread.
     let text = '';
+    let tooLarge = false;
     if (response.ok || response.status === 400) {
       // An error prefix is enough to identify the legacy token field; a
       // success must be the complete JSON, never a valid-looking prefix.
       const bounded = await readBoundedText(response, response.ok ? maxOkChars + 1 : MAX_ERROR_CHARS, input.signal);
-      text = bounded !== null && (!response.ok || bounded.length <= maxOkChars) ? bounded : '';
+      if (response.ok && (bounded === null || bounded.length > maxOkChars)) {
+        tooLarge = true;
+      } else {
+        text = bounded ?? '';
+      }
     } else {
       discardResponseBody(response);
     }
     // A transport that ignored abort while reading a body must not
     // trigger a second billable request or return a cancelled result.
     assertActive();
-    return { ok: response.ok, status: response.status, text };
+    return tooLarge
+      ? { ok: response.ok, status: response.status, text, tooLarge: true }
+      : { ok: response.ok, status: response.status, text };
   };
   const first = await send(false);
   if (first.ok || !openAiNeedsCompletionTokenLimit(first.status, first.text)) return first;

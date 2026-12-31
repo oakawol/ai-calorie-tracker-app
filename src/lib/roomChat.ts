@@ -1495,16 +1495,30 @@ export async function roomMediaDownload(
   variant: 'media' | 'original' | 'preview' = 'media',
   isCurrent: () => boolean = () => true,
 ) {
-  if (!isCurrent()) throw new Error('This message was deleted.');
-  const token = await oracleSessionToken();
+  const sameSession = captureChatMediaSession();
+  const assertCurrent = () => {
+    if (!isCurrent()) throw new Error('This message was deleted.');
+    if (!sameSession()) throw new Error('Chat account changed.');
+  };
+  assertCurrent();
+  const token = await oracleSessionToken(30000);
+  assertCurrent();
   if (!token) throw new Error('Sign in again.');
-  if (!isCurrent()) throw new Error('This message was deleted.');
   const downloaded = await downloadRoomFile(
     `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/${variant}`,
     { Authorization: `Bearer ${token}` },
     variant === 'preview' ? 60000 : 600000,
     'This media is no longer available.',
   );
+  if (!isCurrent() || !sameSession()) {
+    if (downloaded.temporary && downloaded.fileUri) {
+      try {
+        const { File } = await import('expo-file-system');
+        new File(downloaded.fileUri).delete();
+      } catch { /* temp cleanup only */ }
+    }
+    assertCurrent();
+  }
   return { ...downloaded, mimeType: downloaded.mimeType || 'application/octet-stream' };
 }
 

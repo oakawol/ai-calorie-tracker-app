@@ -3840,6 +3840,8 @@ export default function RoomChatScreen() {
     openRoomTokenRef.current === liveOpeningToken && accountGenerationRef.current === liveAccountGeneration
     && latestLiveMessage(messageId) !== null, [latestLiveMessage, liveOpeningToken, liveAccountGeneration]);
   const prevFollowMessagesRef = useRef<{ roomId: string | null; messages: RoomMessage[] }>({ roomId: null, messages: [] });
+  const deferredMediaFollowRef = useRef(false);
+  const [mediaFollowResumeTick, setMediaFollowResumeTick] = useState(0);
   const displayItemsRef = useRef<ChatDisplayItem[]>([]);
   const latestHeavyHeadRef = useRef<{ roomId: string | null; token: number; key: string | null } | null>(null);
   const displayOrderRef = useRef<{ rows: readonly ChatDisplayItem[]; order: ReadonlyMap<string, number> } | null>(null);
@@ -6635,7 +6637,7 @@ export default function RoomChatScreen() {
       }
     }, 700);
     followMediaAppendViewport();
-  }, [messages, activeRoomId, chatListReady, openingHidden, androidComposerFollower, cancelMediaAppendFollow, followMediaAppendViewport]);
+  }, [messages, activeRoomId, chatListReady, openingHidden, chatCovered, mediaFollowResumeTick, androidComposerFollower, cancelMediaAppendFollow, followMediaAppendViewport]);
 
   // New messages follow only when already at the bottom or
   // sent by me. My own queued message confirming under the
@@ -6643,8 +6645,20 @@ export default function RoomChatScreen() {
   // to the bottom after I scrolled up waiting for the upload.
   useEffect(() => {
     const previous = prevFollowMessagesRef.current;
-    prevFollowMessagesRef.current = { roomId: activeRoomId, messages };
     const last = messages[messages.length - 1];
+    const deferMedia = !!activeRoomId
+      && previous.roomId === activeRoomId
+      && previous.messages !== messages
+      && chatListReady && !openingHidden
+      && !galleryJumpRef.current?.ready
+      && (last?.kind === 'image' || last?.kind === 'video')
+      && (chatCoveredRef.current || showRoomSearchRef.current || AppState.currentState !== 'active');
+    if (deferMedia) {
+      deferredMediaFollowRef.current = true;
+      return;
+    }
+    deferredMediaFollowRef.current = false;
+    prevFollowMessagesRef.current = { roomId: activeRoomId, messages };
     if (last?.kind === 'image' || last?.kind === 'video') return;
     const follow = previous.roomId === activeRoomId
       && shouldFollowAppendedMessage(
@@ -6690,7 +6704,7 @@ export default function RoomChatScreen() {
       }, delay));
       return () => timers.forEach(clearTimeout);
     }
-  }, [messages, activeRoomId, chatListReady, openingHidden, followComposerViewport, androidComposerFollower, cancelMediaAppendFollow, followMediaAppendViewport]);
+  }, [messages, activeRoomId, chatListReady, openingHidden, chatCovered, mediaFollowResumeTick, followComposerViewport, androidComposerFollower, cancelMediaAppendFollow, followMediaAppendViewport]);
 
   const applyViewedChange = useCallback((roomId: string, messagesOverride?: RoomMessage[]) => {
     // A socket arrival seen at the bottom is not in messagesRef
@@ -6884,6 +6898,9 @@ export default function RoomChatScreen() {
       // became viewable. Failed photo thumbs retry too.
       retryPendingReadRef.current();
       bumpPhotoThumbRetry();
+      if (deferredMediaFollowRef.current && prevFollowMessagesRef.current.roomId === activeRoomRef.current && !showRoomSearchRef.current) {
+        setMediaFollowResumeTick(value => value + 1);
+      }
     });
     return () => sub.remove();
   }, [chatCovered, handleViewableItems]);
@@ -9553,6 +9570,7 @@ export default function RoomChatScreen() {
     const gallery = sharedGalleryRef.current;
     if (!viewer?.gallery || !gallery || !sharedGalleryCurrent(gallery)
       || galleryJumpRef.current || fullImageRequestRef.current !== renderedFullImageRequest) return;
+    setFullImageReplyError('');
     const target = resolveViewerMessage(viewer.message);
     if (!target || target.queued) { setGalleryJumpError('That photo is no longer available.'); return; }
     const request = fullImageRequestRef.current;
@@ -12905,7 +12923,7 @@ export default function RoomChatScreen() {
                 <View style={{ flex: 1, minWidth: 0, minHeight: 54, borderRadius: 27, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.62)', flexDirection: 'row', alignItems: 'flex-end', paddingLeft: fullImage.gallery ? 12 : 16, paddingRight: 5, paddingVertical: 5, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}>
                 <TextInput
                   value={fullImageReply}
-                  onChangeText={value => { if (composerRoomCurrent() && fullImageRequestRef.current === renderedFullImageRequest) { setFullImageReply(value); setFullImageReplySent(false); } }}
+                  onChangeText={value => { if (composerRoomCurrent() && fullImageRequestRef.current === renderedFullImageRequest) { setFullImageReply(value); setFullImageReplySent(false); setFullImageReplyError(''); } }}
                   onFocus={() => setFullImageControls(true)}
                   placeholder={fullImageReplySent ? (fullImage.gallery ? 'Reply sent' : 'Reply sent. Write another reply') : fullImage.gallery ? 'Reply to photo' : 'Reply to this photo'}
                   placeholderTextColor="rgba(255,255,255,0.72)"

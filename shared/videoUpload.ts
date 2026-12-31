@@ -40,6 +40,17 @@ export interface VideoUploadRecord {
   updatedAt: number;
 }
 
+export function normalizeReceivedParts(parts: unknown, partCount: number): number[] {
+  if (!Array.isArray(parts) || !Number.isFinite(partCount) || partCount < 1) return [];
+  const limit = Math.floor(partCount);
+  const unique = new Set<number>();
+  for (const part of parts) {
+    if (typeof part !== 'number' || !Number.isInteger(part) || part < 1 || part > limit) continue;
+    unique.add(part);
+  }
+  return [...unique].sort((a, b) => a - b);
+}
+
 export function videoUploadPartCount(totalBytes: number): number {
   return Math.max(1, Math.ceil(Math.max(0, totalBytes) / VIDEO_UPLOAD_PART_BYTES));
 }
@@ -71,23 +82,26 @@ export function parseVideoUploadRecords(
         && typeof record.fileName === 'string';
       if (!readable) options?.preserveUnrecognized?.(item);
       return readable;
-    }).map(record => ({
-      ...record,
-      caption: record.caption || '',
-      durationMs: record.durationMs || 0,
-      quality: record.quality === 'compact' ? 'compact' : 'best',
-      state: record.state || 'uploading',
-      pausedByUser: record.pausedByUser === true,
-      bytesUploaded: Math.min(record.sourceBytes, Math.max(0, record.bytesUploaded || 0)),
-      receivedParts: Array.isArray(record.receivedParts) ? record.receivedParts : [],
-      partCount: record.partCount || videoUploadPartCount(record.sourceBytes),
-      attempts: record.attempts || 0,
-      expiredSessionResets: typeof record.expiredSessionResets === 'number' && Number.isFinite(record.expiredSessionResets)
-        ? Math.max(0, Math.floor(record.expiredSessionResets))
-        : undefined,
-      createdAt: record.createdAt || Date.now(),
-      updatedAt: record.updatedAt || Date.now(),
-    }));
+    }).map(record => {
+      const partCount = record.partCount || videoUploadPartCount(record.sourceBytes);
+      return {
+        ...record,
+        caption: record.caption || '',
+        durationMs: record.durationMs || 0,
+        quality: record.quality === 'compact' ? 'compact' : 'best',
+        state: record.state || 'uploading',
+        pausedByUser: record.pausedByUser === true,
+        bytesUploaded: Math.min(record.sourceBytes, Math.max(0, record.bytesUploaded || 0)),
+        receivedParts: normalizeReceivedParts(record.receivedParts, partCount),
+        partCount,
+        attempts: record.attempts || 0,
+        expiredSessionResets: typeof record.expiredSessionResets === 'number' && Number.isFinite(record.expiredSessionResets)
+          ? Math.max(0, Math.floor(record.expiredSessionResets))
+          : undefined,
+        createdAt: record.createdAt || Date.now(),
+        updatedAt: record.updatedAt || Date.now(),
+      };
+    });
   } catch {
     // A forgiving display/migration parser must not give the durable
     // writer permission to replace an unreadable queue with a new draft.

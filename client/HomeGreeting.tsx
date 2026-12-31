@@ -147,7 +147,7 @@ export default memo(function HomeGreeting({ owner, sex, hour, ready, active }: {
     if (selection?.scope === scope && saved === selection.draw) return;
     // The focus-gated clock catches up only on entry. Never redraw a
     // session's already-selected greeting when hours or tabs change.
-    if (!saved && homeGreetingPeriod(new Date().getHours()) !== period) return;
+    const livePeriod = homeGreetingPeriod(new Date().getHours());
     const sequence = ++seq.current;
     let alive = true;
     const current = () => alive && seq.current === sequence;
@@ -156,7 +156,7 @@ export default memo(function HomeGreeting({ owner, sex, hour, ready, active }: {
       setSelection({ scope, sequence, draw: saved, present: claimHomeGreetingPresentation(owner, saved) });
       return () => { alive = false; };
     }
-    void nextHomeGreeting(owner, gender, period, current).then(draw => {
+    void nextHomeGreeting(owner, gender, livePeriod, current).then(draw => {
       if (draw && current()) setSelection({ scope, sequence, draw, present: claimHomeGreetingPresentation(owner, draw) });
       else if (current()) setUnavailableScope(scope);
     }).catch(() => {

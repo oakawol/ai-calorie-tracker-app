@@ -26,7 +26,7 @@ export default React.memo(function ActionCompanionMascot({ pose, active, reduced
       toValue: 1, duration: MOTION_MS, easing: Easing.linear, useNativeDriver: true, isInteraction: false,
     });
     animation.start();
-    return () => { animation.stop(); progress.stopAnimation(); progress.setValue(0); };
+    return () => { started.current = false; animation.stop(); progress.stopAnimation(); progress.setValue(0); };
   }, [active, pose, progress, reduced]);
   const frameOffset = useMemo(() => {
     if (frames <= 1 || reduced || !active) return 0;

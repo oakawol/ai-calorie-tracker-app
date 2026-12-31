@@ -407,10 +407,10 @@ async function testOpenAiWithinDeadline(
   const typedKey = input?.key?.trim();
   // All three draft fields are supplied when testing a newly entered provider.
   // No saved values are needed in that case (including when storage is locked).
-  const config = !typedKey || !input?.baseUrl || input.model === undefined ? await getScannerCredentials() : null;
+  const config = !typedKey || input?.baseUrl === undefined || input.model === undefined ? await getScannerCredentials() : null;
   check();
   const key = typedKey || config?.openAiKey;
-  const base = input?.baseUrl ? validOpenAiBaseUrl(input.baseUrl) : config?.openAiBaseUrl;
+  const base = input?.baseUrl !== undefined ? validOpenAiBaseUrl(input.baseUrl) : config?.openAiBaseUrl;
   const model = (input?.model ?? config?.openAiModel ?? '').trim();
   if (!key || !validOpenAiKey(key)) throw new Error('Enter a valid OpenAI compatible API key first.');
   if (!base) throw new Error('Enter an https OpenAI compatible base URL with no query or hash part.');
