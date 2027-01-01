@@ -403,13 +403,17 @@ export function intervalValueForWindow(
   start: number,
   end: number,
   preferredSource?: string | null,
+  preferredOrigin?: string | null,
 ): number | null {
   const prepared = records.length >= 64 ? preparedInterval(records) : null;
   const totals = prepared
     ? proratedBySourcePrepared(prepared, start, end)
     : proratedBySource(records, start, end);
   if (!totals.size) return null;
-  let preferred = preferredSource ? totals.get(preferredSource) : undefined;
+  // Multiple providers can share a display label (e.g. "Connected app").
+  // Prefer the step producer; retain the old source/fallback policy if absent.
+  let preferred = preferredOrigin ? totals.get(preferredOrigin) : undefined;
+  if (preferred === undefined && preferredSource) preferred = totals.get(preferredSource);
   if (preferred === undefined && preferredSource) {
     if (prepared && !prepared.originsBySource) {
       const originsBySource = new Map<string, Set<string>>();
@@ -499,15 +503,15 @@ export function fillZeroStepBuckets(
   } else {
     let pointer = 0;
     let previousStart = Number.NEGATIVE_INFINITY;
-    let sweepFailed = false;
+    let zeroEnds: number[] | undefined;
     for (const record of records) {
       if (!(record.count > 0) || !(record.end > record.start)) continue;
-      if (record.start < previousStart) {
-        sweepFailed = true;
-        break;
-      }
+      // A late page can break ordering. Keep the accumulated prefix and
+      // locate buckets by binary search for the unsorted suffix only.
+      if (!zeroEnds && record.start < previousStart) zeroEnds = zeroBuckets.map(bucket => bucket.end);
       previousStart = record.start;
-      while (pointer < zeroBuckets.length && zeroBuckets[pointer]!.end <= record.start) pointer += 1;
+      if (zeroEnds) pointer = upperBound(zeroEnds, record.start);
+      else while (pointer < zeroBuckets.length && zeroBuckets[pointer]!.end <= record.start) pointer += 1;
       const key = record.origin ?? record.source ?? '';
       for (let bucketIndex = pointer; bucketIndex < zeroBuckets.length; bucketIndex += 1) {
         const bucket = zeroBuckets[bucketIndex]!;
@@ -515,32 +519,6 @@ export function fillZeroStepBuckets(
         const overlap = Math.min(bucket.end, record.end) - Math.max(bucket.start, record.start);
         if (overlap <= 0) continue;
         addShare(bucket, key, record.count * (overlap / (record.end - record.start)));
-      }
-    }
-    if (sweepFailed) {
-      for (const bucket of zeroBuckets) {
-        bucket.byOrigin.clear();
-        bucket.lastKey = null;
-        bucket.lastTotal = 0;
-      }
-      const zeroEnds = zeroBuckets.map(bucket => bucket.end);
-      for (const record of records) {
-        if (!(record.count > 0) || !(record.end > record.start)) continue;
-        const key = record.origin ?? record.source ?? '';
-        let low = 0;
-        let high = zeroEnds.length;
-        while (low < high) {
-          const middle = (low + high) >>> 1;
-          if (zeroEnds[middle]! <= record.start) low = middle + 1;
-          else high = middle;
-        }
-        for (let bucketIndex = low; bucketIndex < zeroBuckets.length; bucketIndex += 1) {
-          const bucket = zeroBuckets[bucketIndex]!;
-          if (bucket.start >= record.end) break;
-          const overlap = Math.min(bucket.end, record.end) - Math.max(bucket.start, record.start);
-          if (overlap <= 0) continue;
-          addShare(bucket, key, record.count * (overlap / (record.end - record.start)));
-        }
       }
     }
   }
@@ -566,6 +544,7 @@ interface DerivedCandidate {
   end: number;
   steps: number;
   source: string | null;
+  origin?: string | null;
   seenMark?: number;
 }
 
@@ -616,6 +595,7 @@ export function deriveWalkingSessions(
   const candidates: DerivedCandidate[] = [];
   for (const [, records] of bySource) {
     const source = records[0]?.source ?? null;
+    const origin = records[0]?.origin;
     let recordsOrdered = true;
     for (let index = 1; index < records.length; index += 1) {
       if (records[index]!.start < records[index - 1]!.start) {
@@ -630,7 +610,7 @@ export function deriveWalkingSessions(
     for (const record of sorted) {
       if (!current || record.start - current.end > DERIVED_GAP_MS) {
         flush();
-        current = { start: record.start, end: record.end, steps: record.count, source };
+        current = { start: record.start, end: record.end, steps: record.count, source, origin };
         coveredUntil = record.end;
         continue;
       }
@@ -746,7 +726,7 @@ export function deriveWalkingSessions(
     .slice(0, options.limit ?? 30)
     .map(candidate => {
       const durationMinutes = (candidate.end - candidate.start) / 60000;
-      const distanceMeters = intervalValueForWindow(distanceRecords, candidate.start, candidate.end, candidate.source);
+      const distanceMeters = intervalValueForWindow(distanceRecords, candidate.start, candidate.end, candidate.source, candidate.origin);
       return {
         id: `derived-${candidate.start}-${candidate.end}`,
         kind: 'derived' as const,
@@ -756,7 +736,7 @@ export function deriveWalkingSessions(
         durationMinutes,
         steps: Math.round(candidate.steps),
         distanceMeters,
-        activeCalories: intervalValueForWindow(energyRecords, candidate.start, candidate.end, candidate.source),
+        activeCalories: intervalValueForWindow(energyRecords, candidate.start, candidate.end, candidate.source, candidate.origin),
         paceMinPerKm: paceMinPerKm(durationMinutes, distanceMeters),
         source: candidate.source,
       };

@@ -18,6 +18,7 @@ import Sparkles from 'lucide-react-native/icons/sparkles';
 import X from 'lucide-react-native/icons/x';
 import { router } from 'expo-router';
 import {
+  AI_STATUS_INTERVAL_MS,
   aiStatusAt,
   backgroundAiJobs,
   findDuplicateAiJob,
@@ -89,22 +90,35 @@ export function useAiProcessing(): AiProcessingContextValue {
 
 const AnimatedPath = Reanimated.createAnimatedComponent(Path);
 
-function blobPath(phase: number, scale: number): string {
+// The 72 directions and their harmonics do not change as the blob moves.
+function makeBlobBasis() {
+  return Array.from({ length: 72 }, (_, index) => {
+    const a = (index / 72) * Math.PI * 2;
+    return {
+      x: Math.cos(a), y: Math.sin(a),
+      s3: Math.sin(3 * a), c3: Math.cos(3 * a),
+      s5: Math.sin(5 * a), c5: Math.cos(5 * a),
+      s2: Math.sin(2 * a), c2: Math.cos(2 * a),
+    };
+  });
+}
+
+function blobPath(phase: number, scale: number, basis: ReturnType<typeof makeBlobBasis>): string {
   'worklet';
   const points: { x: number; y: number }[] = [];
-  const count = 72;
+  const count = basis.length;
+  const s = Math.sin(phase), c = Math.cos(phase);
+  const s5 = Math.sin(phase * 1.35), c5 = Math.cos(phase * 1.35);
+  const s2 = Math.sin(phase * 0.72), c2 = Math.cos(phase * 0.72);
   for (let index = 0; index < count; index += 1) {
-    const angle = (index / count) * Math.PI * 2;
+    const v = basis[index]!;
     const radius = scale * (
       82
-      + Math.sin(angle * 3 + phase) * 10
-      + Math.sin(angle * 5 - phase * 1.35) * 5.5
-      + Math.cos(angle * 2 + phase * 0.72) * 7
+      + (v.s3 * c + v.c3 * s) * 10
+      + (v.s5 * c5 - v.c5 * s5) * 5.5
+      + (v.c2 * c2 - v.s2 * s2) * 7
     );
-    points.push({
-      x: 120 + Math.cos(angle) * radius,
-      y: 120 + Math.sin(angle) * radius * 0.94,
-    });
+    points.push({ x: 120 + v.x * radius, y: 120 + v.y * radius * 0.94 });
   }
   const first = points[0]!;
   const last = points[count - 1]!;
@@ -117,14 +131,16 @@ function blobPath(phase: number, scale: number): string {
   return `${path} Z`;
 }
 
-function AiBlob({ size, danger = false }: { size: number; danger?: boolean }) {
+function AiBlob({ size, status }: { size: number; status: AiJobSnapshot['status'] }) {
+  const danger = status === 'error';
   const { colors, isDark } = useAppTheme();
   const reducedMotion = useReducedMotion();
   const appActive = useMotionAppState() === 'active';
   const phase = useSharedValue(0.8);
+  const basis = useMemo(makeBlobBasis, []);
 
   useEffect(() => {
-    if (reducedMotion || !appActive) {
+    if (reducedMotion || !appActive || status !== 'processing') {
       cancelAnimation(phase);
       if (reducedMotion) phase.value = 0.8;
       return;
@@ -135,17 +151,17 @@ function AiBlob({ size, danger = false }: { size: number; danger?: boolean }) {
       false,
     );
     return () => cancelAnimation(phase);
-  }, [appActive, phase, reducedMotion]);
+  }, [appActive, phase, reducedMotion, status]);
 
-  const outer = useAnimatedProps(() => ({ d: blobPath(phase.value, 1.08) }));
-  const middle = useAnimatedProps(() => ({ d: blobPath(phase.value + 0.55, 1.02) }));
-  const main = useAnimatedProps(() => ({ d: blobPath(phase.value + 1.05, 0.97) }));
-  const inner = useAnimatedProps(() => ({ d: blobPath(phase.value + 1.65, 0.9) }));
+  const outer = useAnimatedProps(() => ({ d: blobPath(phase.value, 1.08, basis) }));
+  const middle = useAnimatedProps(() => ({ d: blobPath(phase.value + 0.55, 1.02, basis) }));
+  const main = useAnimatedProps(() => ({ d: blobPath(phase.value + 1.05, 0.97, basis) }));
+  const inner = useAnimatedProps(() => ({ d: blobPath(phase.value + 1.65, 0.9, basis) }));
 
   return (
     <View
-      accessibilityLabel={danger ? 'AI processing stopped' : 'AI is processing'}
-      accessibilityRole="progressbar"
+      accessibilityLabel={danger ? 'AI processing stopped' : status === 'ready' ? 'AI result ready' : 'AI is processing'}
+      accessibilityRole={status === 'processing' ? 'progressbar' : 'image'}
       style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}
     >
       <Svg width={size} height={size} viewBox="0 0 240 240">
@@ -179,15 +195,25 @@ function AiStatusText({ job, compact }: { job: AiJobSnapshot; compact: boolean }
   const appActive = useMotionAppState() === 'active';
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (job.status !== 'processing' || !appActive) return undefined;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 650);
-    return () => clearInterval(timer);
-  }, [appActive, job.status]);
+    if (job.status !== 'processing' || !appActive || job.statuses.length < 2) return undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    let live = true;
+    const sync = () => {
+      if (!live) return;
+      const time = Date.now();
+      setNow(time);
+      // Align to the job, not the time the sheet happened to open/resume.
+      const elapsed = time - job.createdAt;
+      const delay = elapsed < 0 ? AI_STATUS_INTERVAL_MS : AI_STATUS_INTERVAL_MS - elapsed % AI_STATUS_INTERVAL_MS;
+      timer = setTimeout(sync, delay);
+    };
+    sync();
+    return () => { live = false; clearTimeout(timer); };
+  }, [appActive, job.createdAt, job.status, job.statuses.length]);
   const status = job.status === 'error'
     ? 'AI could not finish this one.'
-    : job.status === 'ready' && job.macroPreview
-      ? 'Macros are ready. Check them, then continue.'
+    : job.status === 'ready'
+      ? job.macroPreview ? 'Macros are ready. Check them, then continue.' : job.readyLabel
       : aiStatusAt(job.statuses, now - job.createdAt);
   return (
     <Text
@@ -226,11 +252,13 @@ function AiSheet({
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (job.status === 'processing') onBackground(); else onClose();
+      if (job.status !== 'processing') onClose();
+      else if (job.stayOnScreen) onCancel();
+      else onBackground();
       return true;
     });
     return () => sub.remove();
-  }, [job.status, onBackground, onClose]);
+  }, [job.status, job.stayOnScreen, onBackground, onCancel, onClose]);
 
   useEffect(() => {
     entrance.setValue(0);
@@ -303,7 +331,7 @@ function AiSheet({
           </FeedbackPressable>
         </View>
 
-        <AiBlob size={job.identity || job.macroPreview ? Math.min(blobSize, 124) : blobSize} danger={job.status === 'error'} />
+        <AiBlob size={job.identity || job.macroPreview ? Math.min(blobSize, 124) : blobSize} status={job.status} />
 
         {!!(job.macroPreview || (job.identity && job.status !== 'error')) && (
           <View accessibilityLiveRegion="polite" style={{ width: '100%', gap: 8, borderColor: colors.coral, borderWidth: 1.5, borderRadius: 22, padding: 16, backgroundColor: colors.cardInner }}>
@@ -334,9 +362,9 @@ function AiSheet({
                   </View>
                 ))}
               </View>
-            ) : (
+            ) : job.status === 'processing' ? (
               <Text maxFontSizeMultiplier={1.25} style={{ color: colors.coral, fontSize: 13, lineHeight: 18, fontWeight: '800', includeFontPadding: true }}>Loading the exact macros in the background.</Text>
-            )}
+            ) : null}
           </View>
         )}
 

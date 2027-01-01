@@ -562,7 +562,11 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
   if (!module) return null;
   const window = stepsRangeWindow(range);
   const skeleton = bucketSkeleton(window);
-  const granted = await grantedPermissions(module, true, 10000).catch(() => []);
+  // A failed bridge lookup is not a revocation. Use the sheet's error
+  // state instead of telling a connected user to reconfigure Health.
+  const granted = await grantedPermissions(module, true, 10000).catch(() => {
+    throw new Error('Health Connect permissions could not be checked. Please try again.');
+  });
   const canSteps = hasPermission(granted, 'read', 'Steps');
   const canDistance = hasPermission(granted, 'read', 'Distance');
   const canExercise = hasPermission(granted, 'read', 'ExerciseSession');

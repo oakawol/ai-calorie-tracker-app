@@ -374,7 +374,7 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
   if (!permission) {
     throw new Error('Notification permission was not granted. Allow Oakawol notifications in phone Settings, then try again.');
   }
-  const health = await getHealthStatus(accountId);
+  const health = await getHealthStatus(accountId, { stepsOnly: true });
   if (!configStillCurrent(epoch)) return 'Background Steps is off.';
   if (!health.enabled) {
     throw new Error(Platform.OS === 'android'
@@ -636,7 +636,7 @@ export async function getBackgroundStepsStatus(accountId?: string): Promise<Back
   const config = await readConfig();
   const [notificationPermission, health] = await Promise.all([
     getNotificationPermissionState(),
-    getHealthStatus(accountId).catch(() => null),
+    getHealthStatus(accountId, { stepsOnly: true }).catch(() => null),
   ]);
   let registered = false;
   let healthBackgroundPermission: boolean | null = null;

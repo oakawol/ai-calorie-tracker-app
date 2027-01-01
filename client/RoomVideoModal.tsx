@@ -1,5 +1,5 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -60,7 +60,7 @@ const RoomVideoTimeline = React.memo(function RoomVideoTimeline({
   const [scrubbing, setScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
   const scrubPositionRef = useRef(0);
-  const trackWidthRef = useRef(1);
+  const trackWidthRef = useRef(0);
   const lastSeekAtRef = useRef(0);
   const lastStalledRef = useRef(false);
 
@@ -127,12 +127,20 @@ const RoomVideoTimeline = React.memo(function RoomVideoTimeline({
     return () => { subscriptions.forEach(subscription => subscription.remove()); };
   }, [onBufferingChange, player, scrubbingRef, syncDuration]);
 
-  const updateScrub = useCallback((event: GestureResponderEvent, commit: boolean) => {
-    if (!scrubbingRef.current) return false;
-    const safeDuration = player.duration > 0 ? player.duration : duration;
+  const updateScrub = useCallback((event: GestureResponderEvent, commit: boolean, start = false) => {
+    if (!start && !scrubbingRef.current) return false;
+    const width = trackWidthRef.current;
     const x = event.nativeEvent.locationX;
-    if (!Number.isFinite(safeDuration) || safeDuration <= 0 || !Number.isFinite(x)) return false;
-    const fraction = x / Math.max(1, trackWidthRef.current);
+    if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(x)) return false;
+    const nativeDuration = player.duration;
+    const safeDuration = Number.isFinite(nativeDuration) && nativeDuration > 0 ? nativeDuration : duration;
+    if (!Number.isFinite(safeDuration) || safeDuration <= 0) return false;
+    if (start) {
+      scrubbingRef.current = true;
+      setScrubbing(true);
+      void hapticStrongSelection();
+    }
+    const fraction = x / width;
     const nextTime = roomVideoSeekTime(fraction, safeDuration);
     scrubPositionRef.current = nextTime;
     setScrubTime(nextTime);
@@ -146,14 +154,8 @@ const RoomVideoTimeline = React.memo(function RoomVideoTimeline({
   }, [duration, player, scrubbingRef]);
 
   const beginScrub = useCallback((event: GestureResponderEvent) => {
-    const safeDuration = player.duration > 0 ? player.duration : duration;
-    if (!Number.isFinite(safeDuration) || safeDuration <= 0
-      || !Number.isFinite(event.nativeEvent.locationX)) return;
-    void hapticStrongSelection();
-    scrubbingRef.current = true;
-    setScrubbing(true);
-    updateScrub(event, true);
-  }, [duration, player, scrubbingRef, updateScrub]);
+    updateScrub(event, true, true);
+  }, [updateScrub]);
 
   const cancelScrub = useCallback(() => {
     if (!scrubbingRef.current) return;
@@ -495,6 +497,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   const scrubbingRef = useRef(false);
   const viewGenerationRef = useRef(0);
   const dragY = useStableAnimatedValue(0);
+  const dragOpacity = useMemo(() => dragY.interpolate({ inputRange: [0, 260], outputRange: [1, 0.35], extrapolate: 'clamp' }), [dragY]);
 
   const invalidateViewer = useCallback(() => {
     // Invalidate before stopAnimation: RN also invokes interrupted animation callbacks.
@@ -640,7 +643,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
     onPanResponderGrant: () => { dragGenerationRef.current = viewGenerationRef.current; },
     onPanResponderMove: (_event, gesture) => {
       if (dragGenerationRef.current !== viewGenerationRef.current || !session.isOpen() || scrubbingRef.current) return;
-      if (gesture.dy > 0) dragY.setValue(gesture.dy);
+      if (Number.isFinite(gesture.dy)) dragY.setValue(Math.max(0, gesture.dy));
     },
     onPanResponderRelease: (_event, gesture) => {
       if (dragGenerationRef.current !== viewGenerationRef.current || !session.isOpen()) return;
@@ -693,7 +696,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
           flex: 1,
           backgroundColor: dark ? '#000000' : '#FFFFFF',
           transform: [{ translateY: dragY }],
-          opacity: dragY.interpolate({ inputRange: [0, 260], outputRange: [1, 0.35], extrapolate: 'clamp' }),
+          opacity: dragOpacity,
         }}
       >
         {message && sourceIsCurrent && source && videoModule ? (

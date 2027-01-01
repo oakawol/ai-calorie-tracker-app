@@ -17,24 +17,38 @@ function visibleImeTop(metrics?: KeyboardEvent['endCoordinates']): number | null
 // not a keyboard covering the room.
 function AndroidImePadding({ style, children }: Pick<Props, 'style' | 'children'>) {
   const viewRef = useRef<View>(null);
-  const [bottom, setBottom] = useState(0);
-  const [imeTop, setImeTop] = useState(() => visibleImeTop(Keyboard.metrics()));
+  const topRef = useRef<number | null>(null);
+  const measureTicket = useRef(0);
+  const [paddingBottom, setPaddingBottom] = useState(0);
   const measureBottom = useCallback(() => {
+    const top = topRef.current;
+    if (top === null) return;
+    const ticket = measureTicket.current + 1;
+    measureTicket.current = ticket;
     viewRef.current?.measureInWindow((_x, y, _w, h) => {
-      if (Number.isFinite(y) && Number.isFinite(h)) setBottom(y + h);
+      if (ticket !== measureTicket.current || !Number.isFinite(y) || !Number.isFinite(h)) return;
+      setPaddingBottom(Math.max(0, y + h - top));
     });
   }, []);
   useLayoutEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', e => {
-      setImeTop(visibleImeTop(e.endCoordinates));
-      measureBottom();
-    });
-    const hide = Keyboard.addListener('keyboardDidHide', () => setImeTop(null));
-    setImeTop(visibleImeTop(Keyboard.metrics()));
-    measureBottom();
-    return () => { show.remove(); hide.remove(); };
+    const updateIme = (top: number | null) => {
+      topRef.current = top;
+      if (top !== null) measureBottom();
+      else {
+        ++measureTicket.current;
+        setPaddingBottom(0);
+      }
+    };
+    const show = Keyboard.addListener('keyboardDidShow', e => updateIme(visibleImeTop(e.endCoordinates)));
+    const hide = Keyboard.addListener('keyboardDidHide', () => updateIme(null));
+    updateIme(visibleImeTop(Keyboard.metrics()));
+    return () => {
+      topRef.current = null;
+      ++measureTicket.current;
+      show.remove();
+      hide.remove();
+    };
   }, [measureBottom]);
-  const paddingBottom = imeTop === null ? 0 : Math.max(0, bottom - imeTop);
   return <View ref={viewRef} style={[style, { paddingBottom }]} onLayout={measureBottom}>{children}</View>;
 }
 

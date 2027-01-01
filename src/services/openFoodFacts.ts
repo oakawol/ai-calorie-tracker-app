@@ -151,6 +151,22 @@ export function clearCorrectedBarcodeFoods(accountId: string): Promise<void> {
   });
 }
 
+function storableFood(food: Food, barcode: string): Food {
+  const { image, ...rest } = food;
+  const keepImage = image && !image.startsWith('data:') ? { image } : {};
+  return { ...rest, ...keepImage, barcode, source: 'barcode' };
+}
+
+function setPublicBarcodeFood(cache: Cache, food: Food, barcode: string): void {
+  cache[normalCacheKey(barcode)] = { food: storableFood(food, barcode), savedAt: Date.now(), corrected: false };
+}
+
+function personalBarcodeFood(cache: Cache, code: string, accountId?: string): Food | undefined {
+  const entry = cache[correctedCacheKey(code, accountId)];
+  return usableCacheEntry(entry) && entry.corrected && entry.accountId === cacheScope(accountId)
+    ? entry.food : undefined;
+}
+
 export function cacheBarcodeFood(food: Food, corrected = false, accountId?: string): Promise<void> {
   return enqueueCacheWrite(() => cacheBarcodeFoodNow(food, corrected, accountId));
 }
@@ -159,14 +175,12 @@ async function cacheBarcodeFoodNow(food: Food, corrected = false, accountId?: st
   const barcode = canonicalBarcode(food.barcode);
   if (!barcode) return;
   const cache = await readCache(true);
-  const { image, ...rest } = food;
-  const keepImage = image && !image.startsWith('data:') ? { image } : {};
-  const stored: Food = { ...rest, ...keepImage, barcode, source: 'barcode' };
   if (!corrected) {
-    cache[normalCacheKey(barcode)] = { food: stored, savedAt: Date.now(), corrected: false };
+    setPublicBarcodeFood(cache, food, barcode);
     await writeCache(cache);
     return;
   }
+  const stored = storableFood(food, barcode);
   const normal = cache[normalCacheKey(barcode)];
   const correctionKey = correctedCacheKey(barcode, accountId);
   const existingCorrected = cache[correctionKey];
@@ -205,10 +219,10 @@ async function getCachedBarcodeEntries(accountId?: string): Promise<CacheEntry[]
       byBarcode.set(barcode, canonicalEntry);
     }
   }
-  return [...byBarcode.values()].sort((a, b) => b.savedAt - a.savedAt);
+  return [...byBarcode.values()];
 }
 export async function getCachedBarcodeFoods(accountId?: string): Promise<Food[]> {
-  return (await getCachedBarcodeEntries(accountId)).map(entry => entry.food);
+  return (await getCachedBarcodeEntries(accountId)).sort((a, b) => b.savedAt - a.savedAt).map(entry => entry.food);
 }
 
 function retryDelay(ms: number, externalSignal?: AbortSignal): Promise<void> {
@@ -364,24 +378,28 @@ export async function searchFoods(query: string, signal?: AbortSignal, accountId
   if (clean.length < 2) return [];
   const allCachedEntries = await getCachedBarcodeEntries(accountId);
   if (signal?.aborted) throw new Error('Barcode lookup cancelled.');
-  const cachedEntries = allCachedEntries.filter(entry =>
-    `${entry.food.name} ${entry.food.brand ?? ''}`.toLowerCase().includes(clean.toLowerCase()));
-  // Every corrected entry for this account is in the pool. It is shown
-  // when the query matches it or when its barcode is in the OFF results,
-  // even if the corrected name no longer matches the query words.
-  const correctedEntries = allCachedEntries.filter(entry => entry.corrected);
-  const correctedFoods = new Set(correctedEntries.map(entry => entry.food));
-  const shownCached = (offFoods: readonly Food[]): Food[] => {
+  const needle = clean.toLowerCase();
+  const results = (offFoods: Food[], alreadyUnique = false) => {
+    if (!allCachedEntries.length) return (alreadyUnique ? offFoods : dedupeFoods(offFoods)).slice(0, 30);
     const offBarcodes = new Set(offFoods.map(food => canonicalBarcode(food.barcode)).filter(Boolean));
-    const shown = new Map<Food, Food>();
-    for (const entry of correctedEntries) {
-      if (offBarcodes.has(canonicalBarcode(entry.food.barcode))) shown.set(entry.food, entry.food);
+    const matchedCorrections: CacheEntry[] = [];
+    const matchedText: CacheEntry[] = [];
+    const correctedFoods = new Set<Food>();
+    for (const entry of allCachedEntries) {
+      // A personally renamed item still outranks a matching public barcode.
+      if (entry.corrected && offBarcodes.has(canonicalBarcode(entry.food.barcode))) {
+        matchedCorrections.push(entry);
+      } else if (`${entry.food.name} ${entry.food.brand ?? ''}`.toLowerCase().includes(needle)) {
+        matchedText.push(entry);
+      } else continue;
+      if (entry.corrected) correctedFoods.add(entry.food);
     }
-    for (const entry of cachedEntries) shown.set(entry.food, entry.food);
-    return [...shown.values()];
+    if (!matchedCorrections.length && !matchedText.length && alreadyUnique) return offFoods.slice(0, 30);
+    const newestFirst = (a: CacheEntry, b: CacheEntry) => b.savedAt - a.savedAt;
+    const localFoods = [...matchedCorrections.sort(newestFirst), ...matchedText.sort(newestFirst)].map(entry => entry.food);
+    return dedupeFoods([...localFoods, ...offFoods], correctedFoods).slice(0, 30);
   };
   let india: Food[] = [];
-  const results = (offFoods: Food[]) => dedupeFoods([...shownCached(offFoods), ...offFoods], correctedFoods).slice(0, 30);
   try {
     const params = new URLSearchParams({
       q: `${clean} countries:"en:india"`,
@@ -390,8 +408,8 @@ export async function searchFoods(query: string, signal?: AbortSignal, accountId
     });
     const data = await request(`${SEARCH_BASE}/search?${params}`, signal);
     const hits = Array.isArray(data.hits) ? data.hits : [];
-    india = hits.map(normalizeProduct).filter((food): food is Food => food !== null);
-    if (india.length >= 5) return results(india);
+    india = dedupeFoods(hits.map(normalizeProduct).filter((food): food is Food => food !== null));
+    if (india.length >= 5) return results(india, true);
   } catch (error) {
     if (signal?.aborted) throw error;
     // India is preferred, but an unavailable regional endpoint must not
@@ -410,7 +428,7 @@ export async function searchFoods(query: string, signal?: AbortSignal, accountId
     if (signal?.aborted) throw error;
     // A fallback outage must never discard already usable India results
     // or account-scoped corrected/cached products.
-    const available = results(india);
+    const available = results(india, true);
     if (available.length) return available;
     throw new Error('Packaged food search is temporarily unavailable. Your saved barcode foods still work offline.');
   }
@@ -422,10 +440,8 @@ export async function getFoodByBarcode(barcode: string, signal?: AbortSignal, op
   if (!validBarcodeChecksum(code)) throw new Error('Barcode check digit does not match. Scan again or type it carefully.');
   const cache = await readCache();
   if (signal?.aborted) throw new Error('Barcode lookup cancelled.');
-  const correctedHit = cache[correctedCacheKey(code, options.accountId)];
-  if (usableCacheEntry(correctedHit) && correctedHit.corrected && correctedHit.accountId === cacheScope(options.accountId)) {
-    return correctedHit.food;
-  }
+  const correctedHit = personalBarcodeFood(cache, code, options.accountId);
+  if (correctedHit) return correctedHit;
   const hit = cache[normalCacheKey(code)];
   if (usableCacheEntry(hit) && !hit.corrected) return hit.food;
   const data = await request(`${BASE}/api/v2/product/${encodeURIComponent(code)}.json?fields=${FIELDS}`, signal);
@@ -435,9 +451,17 @@ export async function getFoodByBarcode(barcode: string, signal?: AbortSignal, op
     throw new BarcodeNotFoundError(code, 'Product found, but nutrition is incomplete on the label data. Add it from the packet label.');
   }
   const result = { ...food, barcode: code, source: 'barcode' as const };
-  // A failed cache read/write cannot invalidate a product retrieved
-  // from the network. Do not discard personal corrections to cache it.
-  await cacheBarcodeFood(result).catch(() => undefined);
+  // A correction may have been saved while OFF was responding. Recheck
+  // inside the existing serialized cache write, not with a third disk read.
+  const selected = await enqueueCacheWrite(async () => {
+    const latest = await readCache(true);
+    const winner = personalBarcodeFood(latest, code, options.accountId) ?? result;
+    setPublicBarcodeFood(latest, result, code);
+    // Caching the public label is optional; do not discard a known correction
+    // or a usable network result if local storage is temporarily unavailable.
+    await writeCache(latest).catch(() => undefined);
+    return winner;
+  }).catch(() => result);
   if (signal?.aborted) throw new Error('Barcode lookup cancelled.');
-  return result;
+  return selected;
 }

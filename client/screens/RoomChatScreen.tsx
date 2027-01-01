@@ -4286,7 +4286,8 @@ export default function RoomChatScreen() {
     };
   }, [recording, recordPaused, activeRoomId, live]);
 
-  const activeRoom = rooms.find(room => room.id === activeRoomId) ?? null;
+  const activeRoom = useMemo(() => activeRoomId
+    ? rooms.find(room => room.id === activeRoomId) ?? null : null, [rooms, activeRoomId]);
   const activeTyperSlice = activeRoomId ? typersByRoom[activeRoomId] : undefined;
   const activeTypers = useMemo(
     () => (activeTyperSlice ? Object.values(activeTyperSlice) : []),
@@ -11032,7 +11033,7 @@ export default function RoomChatScreen() {
         </FeedbackPressable>
       );
     }
-    if ((hasMore || historyGapCursor) && !roomSearch) {
+    if ((hasMore || historyGapCursor) && !trimmedRoomSearch) {
       return (
         <FeedbackPressable accessibilityLabel={historyGapCursor ? "Load missing messages" : "Load older messages"} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void actRef.current(async () => {
           const captured = captureAccount();
@@ -11043,8 +11044,11 @@ export default function RoomChatScreen() {
           const pinPage = capturePinPage(roomId);
           if (!first || first.queued) return;
           const atFetchStart = messagesRef.current;
-          const result = await roomMessages(roomId, first.seq ? `${first.createdAt}:${first.seq}` : first.createdAt);
-          if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId || openRoomTokenRef.current !== token) return;
+          const pageCurrent = () => isCapturedAccountCurrent(captured) && activeRoomRef.current === roomId && openRoomTokenRef.current === token;
+          let result;
+          try { result = await roomMessages(roomId, first.seq ? `${first.createdAt}:${first.seq}` : first.createdAt); }
+          catch (error) { if (pageCurrent()) throw error; return; }
+          if (!pageCurrent()) return;
           const incoming = safeHistoryPage(roomId, result.messages);
           if (gap && !incoming.length) {
             setError('The missing messages are unavailable. Please try again.');
@@ -11063,10 +11067,10 @@ export default function RoomChatScreen() {
           // replaces a stale cached copy, so a deleted photo
           // the cache still shows alive becomes its deleted
           // placeholder instead of returning.
-          setMessages(current => withReceiptState(
+          setMessages(current => pageCurrent() ? withReceiptState(
             current,
             mergeMissingMessages(current, incoming, atFetchStart),
-          ));
+          ) : current);
           if (anchorRef.current?.roomId === roomId && older.length) {
             anchorRef.current = { ...anchorAfterLoadingOlder(anchorRef.current, older, meRef.current), roomId };
             setUnreadAnchor(anchorRef.current);
@@ -11076,7 +11080,7 @@ export default function RoomChatScreen() {
           // Heavy chat slices to the last heavyDisplayLimit items, so
           // a fetched older page stayed hidden behind Show earlier.
           // Anchor the window at the first fetched row instead.
-          setHeavyDisplayLimit(current => current + 50);
+          setHeavyDisplayLimit(current => pageCurrent() ? current + 50 : current);
           const firstOlder = older[0] ?? incoming[0];
           // Only a latched heavy chat takes the anchor. In a
           // light chat the full list already shows the page,
@@ -11415,7 +11419,7 @@ export default function RoomChatScreen() {
           </View>
         )}
         {(() => {
-          const room = rooms.find(item => item.id === notificationRoomId) ?? null;
+          const room = notificationRoomId ? rooms.find(item => item.id === notificationRoomId) ?? null : null;
           const mentionsOn = room?.mentionNotifications !== false;
           const toggle = (on: boolean) => (
             <View style={{ width: 58, height: 32, borderRadius: 16, padding: 4, backgroundColor: on ? '#23CD69' : '#969DAA', alignItems: on ? 'flex-end' : 'flex-start', justifyContent: 'center' }}>

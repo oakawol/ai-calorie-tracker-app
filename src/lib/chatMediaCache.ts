@@ -166,16 +166,6 @@ function ensureDirectory(directory: Directory): void {
   if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
 }
 
-function listFiles(directory: Directory | null): File[] {
-  if (!directory) return [];
-  try {
-    if (!directory.exists) return [];
-    return directory.list().filter((item): item is File => item instanceof File && (item.size ?? 0) > 0);
-  } catch {
-    return [];
-  }
-}
-
 function memoryKey(accountId: string, roomId: string, kind: ChatMediaCacheKind, messageId: string, thumb: boolean): string {
   return `${accountId}|${roomId}|${kind}|${thumb ? 'thumb' : 'media'}|${messageId}`;
 }
@@ -275,6 +265,17 @@ function listRawFiles(directory: Directory | null): File[] {
 
 function deleteFile(file: File): boolean {
   try { if (file.exists) file.delete(); return true; } catch { return false; }
+}
+
+// Cache cleanup matches immutable names, not byte lengths. A disappearing
+// sibling must not abort a published save or stop removal of later matches.
+function deleteMatchingFiles(directory: Directory | null, matches: (identity: string) => boolean): void {
+  for (const file of listRawFiles(directory)) {
+    try {
+      const parsed = lookupFileName(file.name);
+      if (parsed && matches(parsed.identity)) deleteFile(file);
+    } catch { /* A sibling may disappear between list() and name access. */ }
+  }
 }
 
 function rememberedUri(key: string): string | null {
@@ -445,10 +446,8 @@ function pruneDirectory(
     prunedGroups.delete(chatMediaCacheIdentityGroup(identity));
   }
   if (prunedGroups.size) {
-    for (const candidate of listFiles(mediaDirectory(accountId, roomId, kind, true))) {
-      const identity = lookupFileName(candidate.name)?.identity;
-      if (identity && prunedGroups.has(chatMediaCacheIdentityGroup(identity))) deleteFile(candidate);
-    }
+    deleteMatchingFiles(mediaDirectory(accountId, roomId, kind, true),
+      identity => prunedGroups.has(chatMediaCacheIdentityGroup(identity)));
   }
   for (const key of memory.keys()) {
     if (!key.startsWith(prefix)) continue;
@@ -856,10 +855,7 @@ export function removeCachedChatMedia(
   // Whole pair goes, original and preview, legacy preview
   // naming included, whichever id form named the message.
   for (const thumb of [false, true]) {
-    for (const file of listRawFiles(mediaDirectory(accountId, roomId, kind, thumb))) {
-      const parsed = parseChatMediaCacheFileName(file.name);
-      if (parsed && identities.includes(parsed.identity)) deleteFile(file);
-    }
+    deleteMatchingFiles(mediaDirectory(accountId, roomId, kind, thumb), identity => identities.includes(identity));
   }
 }
 
@@ -884,10 +880,7 @@ export function removeCachedChatMediaThumb(
     addMiss(key);
   }
   const identities = chatMediaCacheIdentities(messageId);
-  for (const file of listRawFiles(mediaDirectory(accountId, roomId, kind, true))) {
-    const parsed = parseChatMediaCacheFileName(file.name);
-    if (parsed && identities.includes(parsed.identity)) deleteFile(file);
-  }
+  deleteMatchingFiles(mediaDirectory(accountId, roomId, kind, true), identity => identities.includes(identity));
 }
 
 export function clearChatMediaRoomCache(

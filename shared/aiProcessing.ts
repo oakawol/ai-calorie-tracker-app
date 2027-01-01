@@ -59,9 +59,11 @@ export function scanPhotoJobId(selection: object): number {
   return id;
 }
 
+export const AI_STATUS_INTERVAL_MS = 2600;
+
 export function aiStatusAt(statuses: string[], elapsedMs: number): string {
   if (!statuses.length) return 'Hang tight. Loading the macros.';
-  const index = Math.floor(Math.max(0, elapsedMs) / 2600) % statuses.length;
+  const index = Math.floor(Math.max(0, elapsedMs) / AI_STATUS_INTERVAL_MS) % statuses.length;
   return statuses[index] ?? statuses[0]!;
 }
 
