@@ -423,9 +423,6 @@ export default function TodayScreen() {
     const timer = setTimeout(() => setCelebration(current => current?.visit === celebrationVisit && current.label === visibleCelebration ? null : current), 2400);
     return () => clearTimeout(timer);
   }, [celebrationVisit, visibleCelebration]);
-  const left = Math.round(goal.calories - total.calories);
-  const zoneLabel = n.profile.goal === 'gain' ? 'Muscle Gain Zone' : n.profile.goal === 'maintain' ? 'Maintenance Zone' : 'Fat Loss Zone';
-  const zoneMax = Math.max(goal.calories * 1.25, total.calories * 1.05, 1);
   const fiberRow = micros.rows.find(row => row.key === 'fiber_g');
   const fiberMissing = entries.length > 0 && !fiberRow?.known;
   const fiberPartial = Boolean(entries.length && fiberRow?.known && fiberRow.coveragePct < 100);
@@ -523,33 +520,13 @@ export default function TodayScreen() {
           onPress={() => { void hapticStrongSelection(); setInsightsOpen(v => !v); }} style={s.row}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text style={s.label}>More insights</Text>
-            <Text style={s.sub}>{zoneLabel} · Burn · Vitamins</Text>
+            <Text style={s.sub}>Activity · Vitamins</Text>
           </View>
           {insightsOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
         </FeedbackPressable>
       </Card>
 
       {insightsOpen && <>
-        <Card>
-          <View style={[s.row, { alignItems: 'flex-end', flexWrap: 'wrap' }]}>
-            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <Text style={s.label}>{zoneLabel}</Text>
-              <Text style={s.sub}>{Math.round(total.calories).toLocaleString()} eaten of {goal.calories.toLocaleString()} kcal target</Text>
-            </View>
-            <Text style={{ color: left >= 0 ? C.green : C.danger, fontSize: compact ? 24 : 28, lineHeight: 31, fontWeight: '800', includeFontPadding: true }}>{Math.abs(left).toLocaleString()}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}> {left >= 0 ? 'left' : 'over'}</Text></Text>
-          </View>
-          <View style={{ height: 18, borderRadius: 999, backgroundColor: C.cardInner, overflow: 'hidden' }}>
-            <View style={{ position: 'absolute', left: (goal.calories * 0.85 / zoneMax * 100 + '%') as `${number}%`, width: (goal.calories * 0.15 / zoneMax * 100 + '%') as `${number}%`, top: 0, bottom: 0, backgroundColor: C.green + '40' }} />
-            <View style={{ width: (Math.min(100, total.calories / zoneMax * 100) + '%') as `${number}%`, height: 18, borderRadius: 999, backgroundColor: total.calories > goal.calories * 1.1 ? C.danger : C.coral }} />
-            <View style={{ position: 'absolute', left: (goal.calories / zoneMax * 100 + '%') as `${number}%`, top: 0, bottom: 0, width: 3, backgroundColor: C.text }} />
-          </View>
-          <View style={s.row}>
-            <Text style={[s.sub, { fontSize: 11 }]}>0</Text>
-            <Text style={[s.sub, { fontSize: 11, color: C.green, fontWeight: '800' }]}>{zoneLabel}</Text>
-            <Text style={[s.sub, { fontSize: 11 }]}>Target {goal.calories.toLocaleString()}</Text>
-          </View>
-        </Card>
-
         <FeedbackPressable accessibilityRole="button" accessibilityLabel={microAccessibilityLabel} onPress={() => go('/log')}>
           <Card>
             <View style={s.row}>
