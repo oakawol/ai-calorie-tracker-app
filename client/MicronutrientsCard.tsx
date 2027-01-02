@@ -46,6 +46,16 @@ export function useFoodCatalogueReady(enabled = true): boolean {
   return ready;
 }
 
+const estimatedPercentLabel = (label: string, estimated: boolean, partial = false) => {
+  if (label === 'Unknown') return '—';
+  const incomplete = partial || label.includes(' partial') || label.startsWith('≥') || label.endsWith('*');
+  const base = label.replace(/^≈?≥?/, '').replace(/\s+partial.*$/, '').replace(/\*$/, '');
+  return ((estimated || label.startsWith('≈')) ? '≈' : '') + base + (incomplete ? '*' : '');
+};
+const estimatedSpokenPercent = (row: MicroRow) => row.estimated
+  ? (row.coveragePct < 100 ? 'Estimated partial total, ' : 'Estimated ') + microPercentSpokenLabel(row.exactPct, false)
+  : microPercentSpokenLabel(row.exactPct, row.coveragePct < 100);
+
 export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => void }) {
   if (!low.length) return null;
   const chipStyle = {
@@ -55,7 +65,7 @@ export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => vo
   };
   const chipText = (row: MicroRow) => <>
     <Text style={{ color: C.text, fontSize: 12, fontWeight: '800' }}>{row.label}</Text>
-    <Text style={{ color: C[microRowTone(row.key, row.exactPct)], fontSize: 12, fontWeight: '900' }}>{row.pctLabel}</Text>
+    <Text style={{ color: C[microRowTone(row.key, row.exactPct)], fontSize: 12, fontWeight: '900' }}>{estimatedPercentLabel(row.pctLabel, Boolean(row.estimated), row.coveragePct < 100)}</Text>
   </>;
   // Without its own action the chip is visual only. The card around it
   // carries one button label, so chips never nest a second button.
@@ -66,7 +76,7 @@ export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => vo
   }
   return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
     {low.map(row => <FeedbackPressable key={row.key} accessibilityRole="button"
-      accessibilityLabel={'Low nutrient ' + row.label + ' ' + microPercentSpokenLabel(row.exactPct, row.coveragePct < 100) + ' of daily value'}
+      accessibilityLabel={'Low nutrient ' + row.label + ' ' + estimatedSpokenPercent(row) + ' of daily value'}
       accessibilityHint="Opens the full vitamins and minerals list"
       onPress={onPress} style={chipStyle}>
       {chipText(row)}
@@ -87,18 +97,21 @@ function MicronutrientsCard({ entries, defaultExpanded = false }: { entries: Foo
     }
     return groups;
   }, [summary.rows]);
+  const estimatedVitamins = groupedRows.vitamins.some(row => row.estimated);
+  const estimatedMinerals = groupedRows.minerals.some(row => row.estimated);
+  const hasEstimate = estimatedVitamins || estimatedMinerals || groupedRows.other.some(row => row.estimated);
   const toggle = () => { void hapticTabSelect(); setExpanded(v => !v); };
   return <Card>
     <FeedbackPressable accessibilityRole="button" accessibilityLabel="Toggle full vitamins and minerals list" accessibilityState={{ expanded }} onPress={toggle} style={s.row}>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={s.label}>Vitamins and Minerals</Text>
-        <Text style={s.sub}>{summary.matched ? 'Estimated from ' + summary.matched + ' of ' + summary.totalEntries + ' foods. Coverage ' + summary.coveragePct + ' percent.' : 'Add ingredient quantities or a matched food to estimate vitamins and minerals.'}</Text>
+        <Text style={s.sub}>{summary.matched ? hasEstimate ? 'Includes estimated nutrients' : 'From your food log' : entries.length ? 'Nutrition data unavailable' : 'Log foods to see your nutrients'}</Text>
       </View>
       {expanded ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
     </FeedbackPressable>
-    {([['Vitamins', summary.vitaminsPct, summary.vitaminsPctLabel, C.lavender], ['Minerals', summary.mineralsPct, summary.mineralsPctLabel, C.periwinkle]] as const).map(([label, pct, pctLabel, color]) => <View key={label} style={{ gap: 6 }}>
-      <View style={s.row}><Text style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{label}</Text><Text style={{ color, fontSize: 16, fontWeight: '900' }}>{pctLabel}</Text></View>
-      <Progress value={(pct ?? 0) / 100} color={color} accessibilityLabel={label + ' progress'} accessibilityValueText={spokenMicroLabel(pctLabel)} />
+    {([['Vitamins', summary.vitaminsPct, summary.vitaminsPctLabel, C.lavender, estimatedVitamins], ['Minerals', summary.mineralsPct, summary.mineralsPctLabel, C.periwinkle, estimatedMinerals]] as const).map(([label, pct, pctLabel, color, estimated]) => <View key={label} style={{ gap: 6 }}>
+      <View style={s.row}><Text style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{label}</Text><Text style={{ color, fontSize: 16, fontWeight: '900' }}>{estimatedPercentLabel(pctLabel, estimated, pctLabel.startsWith('≥'))}</Text></View>
+      <Progress value={(pct ?? 0) / 100} color={color} accessibilityLabel={label + ' progress'} accessibilityValueText={(estimated ? 'Estimated, ' : '') + spokenMicroLabel(pctLabel)} />
     </View>)}
     <LowChips low={summary.low} onPress={toggle} />
     {expanded && <View style={{ gap: 12 }}>
@@ -112,12 +125,12 @@ function MicronutrientsCard({ entries, defaultExpanded = false }: { entries: Foo
         {groupedRows[group].map(row => <View key={row.key} style={{ gap: 5 }}>
           <View style={s.row}>
             <Text style={[s.sub, { fontSize: 12 }]}>{row.label}</Text>
-            <Text style={[s.sub, { fontSize: 12, color: C.text, fontWeight: '700' }]}>{row.known ? row.valueLabel + ' / ' + formatMicroValue(row.rda) + ' ' + row.unit + ' (' + row.pctLabel + ')' + (row.coveragePct < 100 ? ' · ' + row.coverageLabel + ' known' : '') : 'Unknown'}</Text>
+            <Text style={[s.sub, { fontSize: 12, color: C.text, fontWeight: '700' }]}>{row.known ? ((row.estimated ? '≈' : '') + formatMicroValue(row.value) + (row.coveragePct < 100 ? '*' : '')) + ' / ' + formatMicroValue(row.rda) + ' ' + row.unit + ' (' + estimatedPercentLabel(row.pctLabel, Boolean(row.estimated), row.coveragePct < 100) + ')' : '—'}</Text>
           </View>
-          <Progress value={row.value / row.rda} color={C[microRowTone(row.key, row.exactPct)]} accessibilityLabel={row.label + ' progress'} accessibilityValueText={row.known ? microPercentSpokenLabel(row.exactPct, row.coveragePct < 100) + ' of daily value' : 'Unknown'} />
+          <Progress value={row.value / row.rda} color={C[microRowTone(row.key, row.exactPct)]} accessibilityLabel={row.label + ' progress'} accessibilityValueText={row.known ? estimatedSpokenPercent(row) + ' of daily value' : 'Unknown'} />
         </View>)}
       </View>)}
-      <Text style={[s.sub, { fontSize: 11 }]}>Daily values are general guidance. Unknown nutrients stay blank and are never counted as zero.</Text>
+      <Text style={[s.sub, { fontSize: 11 }]}>≈ estimated · * partial total · — no data.</Text>
     </View>}
   </Card>;
 }

@@ -795,6 +795,7 @@ export function mergeFoodLogUpdate(existing: FoodLog, patch: FoodLogPatch | Food
   delete rest.date;
   delete rest.meal;
   delete rest.createdAt;
+  delete rest.micronutrientEnrichment;
   const merged: FoodLog = {
     ...existing,
     ...rest,
@@ -831,6 +832,7 @@ export function sameFoodLogEntry(
     const rest = { ...log };
     delete rest.generatedSpriteKey;
     delete rest.generatedImagePending;
+    delete rest.micronutrientEnrichment;
     return rest;
   };
   return diaryValuesEqual(withoutSprite(current), withoutSprite(expected));
@@ -853,6 +855,7 @@ function historyEntryFor(log: FoodLog, lastLoggedAt: string, logCount: number): 
   delete food.date;
   delete food.meal;
   delete food.createdAt;
+  delete food.micronutrientEnrichment;
   return {
     ...(food as Food),
     id: foodHistoryKey(log),

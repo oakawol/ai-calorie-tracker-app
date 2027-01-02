@@ -225,7 +225,7 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
       : { rows: [], matched: 0, totalEntries: 0, coveragePct: 0 };
     const acc: Record<string, number> = {};
     for (const row of summary.rows) acc[row.key] = row.value;
-    return { acc, matched: summary.matched, totalEntries: summary.totalEntries, coveragePct: summary.coveragePct, known: Object.fromEntries(summary.rows.map(row => [row.key, row.known])), coverage: Object.fromEntries(summary.rows.map(row => [row.key, row.coveragePct])) };
+    return { acc, matched: summary.matched, totalEntries: summary.totalEntries, coveragePct: summary.coveragePct, known: Object.fromEntries(summary.rows.map(row => [row.key, row.known])), coverage: Object.fromEntries(summary.rows.map(row => [row.key, row.coveragePct])), estimated: Object.fromEntries(summary.rows.filter(row => row.estimated).map(row => [row.key, true])) };
   }, [weekLogs, catalogueReady, nutritionRequested]);
   const dailyFiber = !loggedDays.length || !microTotals.known.fiber_g
     ? null
@@ -502,12 +502,12 @@ function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) 
           </Card>
           <Card>
             <Text style={s.label}>Micronutrient focus</Text>
-            <Text style={s.sub}>Estimated from {microTotals.matched} of {microTotals.totalEntries} logged foods. Coverage {microTotals.coveragePct} percent. Unknown nutrients stay blank.</Text>
+            <Text style={s.sub}>Estimated from {microTotals.matched} of {microTotals.totalEntries} logged foods. Coverage {microTotals.coveragePct} percent. Unknown nutrients stay blank.{Object.keys(microTotals.estimated).length ? ' ≈ Includes estimated composition.' : ''}</Text>
             {lowMicros.length === 0 && <Text style={s.sub}>{!loggedDays.length ? 'Log meals to see micronutrient focus areas.' : completeMicroCoverage ? 'No tracked nutrient averaged below 70% of its target.' : 'Some nutrient details are missing, so not every target can be compared.'}</Text>}
             {lowMicros.map((item) => (
               <View key={item.key} style={s.row}>
                 <Text style={s.sub}>{item.label}</Text>
-                <Text style={{ color: C.coral, fontWeight: '700' }}>{(microTotals.coverage[item.key] ?? 100) < 100 ? '≥' : ''}{((microTotals.acc[item.key] ?? 0) / Math.max(1, loggedDays.length)).toFixed(1)} of {item.target} {item.unit}</Text>
+                <Text style={{ color: C.coral, fontWeight: '700' }}>{microTotals.estimated[item.key] ? '≈' : (microTotals.coverage[item.key] ?? 100) < 100 ? '≥' : ''}{((microTotals.acc[item.key] ?? 0) / Math.max(1, loggedDays.length)).toFixed(1)} of {item.target} {item.unit}</Text>
               </View>
             ))}
             <Text style={s.label}>Quiet wins</Text>

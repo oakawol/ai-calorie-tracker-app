@@ -35,7 +35,7 @@ export interface Food {
   ingredients?: IngredientEstimate[];
   ingredientsText?: string; packSizesG?: number[];
 }
-export interface FoodLog extends Food { date: string; meal: MealType; createdAt: string }
+export interface FoodLog extends Food { date: string; meal: MealType; createdAt: string; micronutrientEnrichment?: import('./micronutrientEnrichment').FoodMicronutrientEnrichment }
 export interface FoodHistoryEntry extends Food { lastLoggedAt: string; logCount: number }
 export interface SavedFood { id: string; name: string; foods: Food[]; meal: MealType; createdAt: string; updatedAt: string }
 export interface Streak { current: number; longest: number; freezes: number; freezesUsed: number; nextFreezeIn: number; protectedDates: string[] }

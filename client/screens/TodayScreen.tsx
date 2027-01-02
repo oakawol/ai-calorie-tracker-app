@@ -312,7 +312,7 @@ export default function TodayScreen() {
     + spokenMicroLabel(micros.mineralsPctLabel) + '.'
     + (micros.low.length
       ? ' Low nutrients: ' + micros.low.map(row => row.label + ' '
-        + microPercentSpokenLabel(row.exactPct, row.coveragePct < 100)).join(', ') + '.'
+        + (row.estimated ? 'estimated ' : '') + microPercentSpokenLabel(row.exactPct, !row.estimated && row.coveragePct < 100)).join(', ') + '.'
       : ''), [insightsOpen, micros]);
   const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, { ...goal, fiber: fiberGoal }, micros.rows, total), [entries, fiberGoal, goal, micros.rows, n.appSettings.homeNutrients, total]);
   const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;

@@ -3,6 +3,7 @@ import { boundedTransport, TransportInterrupted } from './requestDeadline';
 import { AppState, Platform } from 'react-native';
 import { stripJpegMetadataBase64 } from '../../shared/mealPhoto';
 import { sha256 } from '../../shared/sha256';
+import { validateEnrichmentProfile, type FoodCompositionIdentity, type EnrichmentProfile } from '../../shared/micronutrientEnrichment';
 
 export const CALORIE_API_URL = (process.env.EXPO_PUBLIC_CALORIE_API_URL || 'https://oakawol.online/calorie-api').replace(/\/+$/, '');
 const TOKEN_KEY = 'reshape.oracle.session.v1';
@@ -444,6 +445,14 @@ export function oracleSetWeeklyReportPreference(enabled: boolean, expectedToken:
   return weeklyReportPreference({ method: 'PUT', body: JSON.stringify({ enabled }) }, expectedToken);
 }
 
+/** Low priority request; explicit account-bound credential prevents a
+ * background request from using another user's token after account switch. */
+export async function oracleFoodMicronutrients(identity: FoodCompositionIdentity, token: string, signal?: AbortSignal): Promise<EnrichmentProfile> {
+  const body = await call('/food-micronutrients', { method: 'POST', body: JSON.stringify({ identity }), signal }, true, 42000, undefined, token);
+  const profile = validateEnrichmentProfile(body.profile, identity.basis);
+  if (!profile) throw new Error('Invalid micronutrient estimate.');
+  return profile;
+}
 export async function oracleGenerateFoodSprite(name: string, quantity = '1 serving'): Promise<string> {
   const body = await call('/food-sprite', { method: 'POST', body: JSON.stringify({ name, quantity }) }, true, 120000);
   if (typeof body.key !== 'string' || !/^[a-f0-9]{64}$/.test(body.key)) throw new Error('Food image is not available.');

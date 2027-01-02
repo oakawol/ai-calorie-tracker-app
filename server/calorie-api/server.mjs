@@ -1,3 +1,4 @@
+import { createMicroEnricher, sanitizeMicroIdentity } from './micronutrient-enrichment.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import zlib from 'node:zlib';
@@ -323,6 +324,7 @@ CREATE TABLE IF NOT EXISTS room_music_invite_responses (invite_id TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS link_preview_cache (url_hash TEXT PRIMARY KEY, url TEXT NOT NULL, preview_json TEXT NOT NULL, image_file TEXT, favicon_file TEXT, fetched_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS packet_search_cache (cache_key TEXT PRIMARY KEY, candidate_json TEXT NOT NULL, provider TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS micronutrient_food_cache (cache_key TEXT PRIMARY KEY, profile_json TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS room_video_uploads (
   id TEXT PRIMARY KEY, room_id TEXT NOT NULL, user_id TEXT NOT NULL,
   client_message_id TEXT NOT NULL, token_hash TEXT NOT NULL,
@@ -3143,6 +3145,37 @@ async function pollinationsChatJson(content, reasoningEffort = 'medium', maxToke
   const payload = await readProviderJson(response, 262144).catch(() => null);
   return parseModelJsonAnswer(payload?.choices?.[0]?.message?.content);
 }
+// Global single low-priority job: no scanner race/queue changes. Per-account
+// hashed identity cache only stores food composition (no name or diary row).
+// Bounded rows survive restart so repeated meals don't cost provider work.
+const microOwnerNamespace = owner => sha('micronutrient-cache-owner-v1:' + owner);
+const microStoredKey = key => key.slice(0, 65) + sha(key.slice(65));
+const microEnricher = createMicroEnricher({
+  readCache(key, at) {
+    const row = db.prepare('SELECT profile_json FROM micronutrient_food_cache WHERE cache_key = ? AND expires_at > ?').get(microStoredKey(key), at);
+    if (!row) return null;
+    try { return JSON.parse(row.profile_json); } catch { return null; }
+  },
+  writeCache(key, profile, expiresAt) {
+    const at = now();
+    db.prepare('INSERT INTO micronutrient_food_cache (cache_key, profile_json, created_at, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET profile_json=excluded.profile_json, created_at=excluded.created_at, expires_at=excluded.expires_at')
+      .run(microStoredKey(key), JSON.stringify(profile), at, expiresAt);
+    db.prepare('DELETE FROM micronutrient_food_cache WHERE expires_at <= ?').run(at);
+    db.prepare('DELETE FROM micronutrient_food_cache WHERE cache_key IN (SELECT cache_key FROM micronutrient_food_cache ORDER BY created_at DESC, cache_key ASC LIMIT -1 OFFSET 3000)').run();
+  },
+  search: EXA_API_KEY ? async identity => {
+    const query = [identity.name, identity.brand, identity.barcode, 'nutrition vitamins minerals sodium per', identity.basis].filter(Boolean).join(' ');
+    const response = await fetch(EXA_SEARCH_API_BASE, {
+      method: 'POST', signal: AbortSignal.timeout(10000),
+      headers: { 'Content-Type': 'application/json', 'x-api-key': EXA_API_KEY },
+      body: JSON.stringify({ query, type: 'lite', numResults: 5, userLocation: 'IN', contents: { text: { maxCharacters: 3500 } } }),
+    });
+    if (!response.ok) { cancelProviderBody(response); return []; }
+    const payload = await readProviderJson(response, 256 * 1024);
+    return providerList(payload?.results, 5).map(item => ({ url: item?.url, title: item?.title, text: item?.text }));
+  } : undefined,
+  complete: prompt => pollinationsChatJson([{ type: 'text', text: prompt }], 'low', 1600),
+});
 async function pollinationsVisionJson(prompt, images, reasoningEffort = 'medium', maxTokens = 2400) {
   return pollinationsChatJson([
     { type: 'text', text: `${prompt}\nReturn only the JSON object. No markdown. No explanation.` },
@@ -14839,6 +14872,31 @@ const server = http.createServer(async (req, res) => {
         throw error;
       }
     }
+    if (req.method === 'POST' && url.pathname === '/food-micronutrients') {
+      if (!user) return json(res, 401, { error: 'Sign in again.' });
+      // Protect cached hits as well as misses; cache misses have independent
+      // provider budgets so old diary backfill cannot consume scanner quota.
+      if (!memoryRateLimitAll([[`food-micro-user:${user.id}`, 120, 3600000], [`food-micro-ip:${ip}`, 240, 3600000]])) return json(res, 429, { error: 'Try again later.' });
+      let body;
+      try { body = await readBody(req, 8192); }
+      catch { return json(res, 400, { error: 'Invalid food details.' }); }
+      const identity = sanitizeMicroIdentity(body?.identity);
+      if (!identity) return json(res, 400, { error: 'Send a recognizable food and weight/volume basis.' });
+      if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+      try {
+        const result = await microEnricher.resolve(identity, () => {
+          if (!POLLINATIONS_API_KEY) throw Object.assign(new Error('Micronutrient estimates are not configured.'), { status: 503 });
+          return rateLimitAll([
+            [`food-micro-estimate-user:${user.id}`, 30, 86400000],
+            [`food-micro-estimate-ip:${ip}`, 60, 86400000],
+          ]);
+        }, microOwnerNamespace(user.id), () => sessionStillExists(user));
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+        return json(res, 200, result);
+      } catch (error) {
+        return json(res, error?.status === 429 ? 429 : 503, { error: 'Micronutrient estimates are temporarily unavailable.' });
+      }
+    }
     if (req.method === 'POST' && url.pathname === '/food-sprite') {
       if (!user) return json(res, 401, { error: 'Sign in to generate a food image.', code: 'food_sprite_sign_in_required' });
       try {
@@ -15368,6 +15426,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM photos WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM profile_photos WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM diary WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM micronutrient_food_cache WHERE cache_key LIKE ?').run(microOwnerNamespace(user.id) + '|%');
         db.prepare('DELETE FROM report_prefs WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM coach_memories WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM chat_history WHERE user_id = ?').run(user.id);

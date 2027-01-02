@@ -1,4 +1,5 @@
 import { QUANTITY, quantityValue } from './numericQuantity';
+import { ENRICHMENT_KEYS, validLogEnrichment } from './micronutrientEnrichment';
 import type { FoodLog, IndianFood, Micronutrients } from './types';
 
 export interface MicroTarget { key: keyof Micronutrients; label: string; unit: string; rda: number; group: 'vitamins' | 'minerals' | 'other' }
@@ -35,6 +36,7 @@ export interface MicroRow extends MicroTarget {
   known: boolean;
   coveragePct: number;
   coverageLabel: string;
+  estimated?: boolean;
 }
 export interface MicroSummary {
   rows: MicroRow[];
@@ -42,6 +44,8 @@ export interface MicroSummary {
   mineralsPct: number | null;
   vitaminsPctLabel: string;
   mineralsPctLabel: string;
+  vitaminsEstimated?: boolean;
+  mineralsEstimated?: boolean;
   vitaminsKnown: number;
   mineralsKnown: number;
   vitaminsTotal: number;
@@ -155,6 +159,7 @@ export function microPercentSpokenLabel(
 /** Turn a visual percent label into words a screen reader can speak. */
 export function spokenMicroLabel(label: string): string {
   return label
+     .replace(/≈/g, 'approximately ')
     .replace(/≥/g, 'at least ')
     .replace(/<1%/g, 'less than 1 percent')
     .replace(/%/g, ' percent');
@@ -481,6 +486,7 @@ interface EntryEstimate {
   values: Estimate['values'];
   coverage: Estimate['coverage'];
   hasValues: boolean;
+  estimated?: Set<NutrientKey>;
 }
 /**
  * A logged entry is immutable once recorded, so its resolved nutrient
@@ -546,7 +552,22 @@ function entryEstimate(entry: FoodLog, catalogue: readonly IndianFood[], getInde
     values[key] = value;
     coverage[key] = 1;
   }
-  const resolved: EntryEstimate = { values, coverage, hasValues: Object.keys(values).length > 0 };
+  // Enrichment is deliberately separate from scanned/user-entered nutrients.
+  // It fills only the missing result of the existing trusted resolution chain.
+  // A true direct zero is already valid and is never overwritten.
+  const enrichment = validLogEnrichment(entry);
+  let estimated: Set<NutrientKey> | undefined;
+  if (enrichment) for (const key of ENRICHMENT_KEYS) {
+    const value = enrichment.values[key];
+    if (!valid(value) || valid(values[key])) continue;
+    // Explicit direct/printed sodium (including a zero) always wins, even
+    // if a historical missing flag caused an earlier value to be hidden.
+    if (key === 'sodium_mg' && (valid(entry.sodiumMg) || valid(storedMicro?.sodium_mg) || valid(per100Value(entry, 'sodiumMg')))) continue;
+    values[key] = value;
+    coverage[key] = 1;
+    (estimated ??= new Set()).add(key);
+  }
+  const resolved: EntryEstimate = { values, coverage, ...(estimated ? { estimated } : {}), hasValues: Object.keys(values).length > 0 };
   if (!byIndex) {
     byIndex = new WeakMap();
     ENTRY_ESTIMATE_CACHE.set(entry, byIndex);
@@ -563,9 +584,11 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
   const getIndex = () => index ??= catalogueIndex(key);
   const totals = new Map<NutrientKey, number>();
   const coverageTotals = new Map<NutrientKey, number>();
+  const estimatedKeys = new Set<NutrientKey>();
   let matched = 0;
   for (const entry of entries) {
-    const { values, coverage, hasValues } = entryEstimate(entry, key, getIndex);
+    const { values, coverage, hasValues, estimated } = entryEstimate(entry, key, getIndex);
+    if (estimated) for (const nutrient of estimated) estimatedKeys.add(nutrient);
     if (hasValues) matched += 1;
     for (const target of MICRO_TARGETS) {
       const value = values[target.key];
@@ -584,17 +607,18 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     return {
       ...target,
       value,
-      valueLabel: (known && coverage < 1 ? '≥' : '') + formatMicroValue(value),
+      valueLabel: estimatedKeys.has(target.key) ? '≈' + formatMicroValue(value) + (coverage < 1 ? ' partial' : '') : (known && coverage < 1 ? '≥' : '') + formatMicroValue(value),
       // Bar percent stays capped at full. exactPct and pctLabel keep
       // the true percent for words and accessibility.
       pct: exactPct === null ? 0 : Math.min(100, Math.round(exactPct)),
       exactPct,
-      pctLabel: percentLabel(exactPct, known && coverage < 1),
+      pctLabel: estimatedKeys.has(target.key) ? '≈' + percentLabel(exactPct, false) + (coverage < 1 ? ' partial' : '') : percentLabel(exactPct, known && coverage < 1),
       known,
       // Consumers use 100 as complete (including the native widget).
       // Do not round a nonzero missing fraction into a claim of certainty.
       coveragePct: coverage === 1 ? 100 : Math.min(99.9, Math.round(coverage * 1000) / 10),
       coverageLabel: coverageLabel(coverage),
+      ...(estimatedKeys.has(target.key) ? { estimated: true } : {}),
     };
   });
   const groupRows = (group: MicroTarget['group']) => rows.filter(row => row.group === group);
@@ -614,9 +638,11 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     if (exact === null) return 'Unknown';
     const known = knownGroupRows(group);
     const total = groupRows(group).length;
+    const estimated = known.some(row => row.estimated);
     if (known.length < total) {
-      return `${percentLabel(exact, false)} partial ${known.length} of ${total} known`;
+      return (estimated ? '≈' : '') + `${percentLabel(exact, false)} partial ${known.length} of ${total} known`;
     }
+    if (estimated) return '≈' + percentLabel(exact, false) + (known.some(row => row.coveragePct < 100) ? ' partial' : '');
     return percentLabel(exact, known.some(row => row.coveragePct < 100));
   };
   const byLowest = (a: MicroRow, b: MicroRow) =>
@@ -644,6 +670,8 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     mineralsPct: groupPct('minerals'),
     vitaminsPctLabel: groupPctLabel('vitamins'),
     mineralsPctLabel: groupPctLabel('minerals'),
+    ...(rows.some(row => row.group === 'vitamins' && row.estimated) ? { vitaminsEstimated: true } : {}),
+    ...(rows.some(row => row.group === 'minerals' && row.estimated) ? { mineralsEstimated: true } : {}),
     vitaminsKnown: knownGroupRows('vitamins').length,
     mineralsKnown: knownGroupRows('minerals').length,
     vitaminsTotal: groupRows('vitamins').length,

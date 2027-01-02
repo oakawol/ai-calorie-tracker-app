@@ -493,7 +493,7 @@ export function homeNutrientValues(
   selected: readonly string[],
   entries: readonly FoodLog[],
   goals: Goals,
-  microRows: readonly { label: string; value: number; unit: string; rda: number; known: boolean; coveragePct?: number }[] = [],
+  microRows: readonly { label: string; value: number; unit: string; rda: number; known: boolean; coveragePct?: number; estimated?: boolean }[] = [],
   macroTotals?: Macros,
 ): HomeNutrientValue[] {
   const labels = [...new Set(Array.isArray(selected) ? selected : [])].slice(0, 2);
@@ -515,10 +515,10 @@ export function homeNutrientValues(
     const micro = microRows.find(row => row.label === label);
     const targetValue = directTarget(label);
     const microSource = micro
-      ? { value: micro.known ? micro.value : null, target: targetValue ?? micro.rda, partial: micro.known && (micro.coveragePct ?? 100) < 100 }
+      ? { value: micro.known ? micro.value : null, target: targetValue ?? micro.rda, partial: micro.known && (micro.coveragePct ?? 100) < 100, estimated: micro.estimated }
       : null;
     const isMacro = label === 'Protein' || label === 'Carbs' || label === 'Fat';
-    let source: { value: number | null; target: number; partial?: boolean };
+    let source: { value: number | null; target: number; partial?: boolean; estimated?: boolean };
     if (!isMacro && microSource) {
       source = microSource;
     } else if (isMacro && macroTotals) {
@@ -550,7 +550,7 @@ export function homeNutrientValues(
       fraction: value === null || target <= 0 ? 0 : Math.max(0, Math.min(1, value / target)),
       display: value === null
         ? `Unknown / ${trim(target, target < 10 ? 1 : 0)} ${micro?.unit ?? meta.unit}`
-        : `${source.partial ? '≥' : ''}${trim(value, value > 0 && value < 1 ? 3 : value < 10 ? 2 : value < 100 ? 1 : 0)} / ${trim(target, target < 10 ? 1 : 0)} ${micro?.unit ?? meta.unit}`,
+        : `${source.estimated ? '≈' : source.partial ? '≥' : ''}${trim(value, value > 0 && value < 1 ? 3 : value < 10 ? 2 : value < 100 ? 1 : 0)} / ${trim(target, target < 10 ? 1 : 0)} ${micro?.unit ?? meta.unit}${source.estimated && source.partial ? ' partial' : ''}`,
     }];
   });
 }

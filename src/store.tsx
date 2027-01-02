@@ -1,6 +1,9 @@
 import { readableDiaryContainers } from '../shared/diaryReadShape';
 import { createActivationTracker } from '../shared/resumeWork';
 import { createHealthSyncQueue } from './services/healthLifecycle';
+import { createMicronutrientBackfill } from './services/micronutrientBackfill';
+import { loadIndianFoods } from './services/indianFoods';
+import { enrichmentIsFresh, enrichmentRequest } from '../shared/micronutrientEnrichment';
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
@@ -19,7 +22,7 @@ import { clearHealthSyncCaches, flushHealthSyncPersists, getHealthStatus, flushH
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { deviceCalendarTimeZone, localDate, parseLocalDate } from '../shared/dates';
 import { currentHealthExportRecords } from '../shared/healthExport';
-import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSessionToken, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleUploadProfilePhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
+import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleFoodMicronutrients, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSessionToken, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleUploadProfilePhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
 import { base64ToBytes, currentOrphanedPhotoIds, hasInlineMealPhoto, inlinePhotoBase64, stripJpegMetadataBase64 } from '../shared/mealPhoto';
 import { migrateProfileAvatar } from '../shared/profilePhoto';
 import { normalizeGenderProfile } from '../shared/gender';
@@ -1281,7 +1284,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   // Foreground return is a natural retry point for queued diary saving.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [foregroundTick]);
-  async function mutate(change: (current: AccountData) => AccountData) {
+  async function mutate(change: (current: AccountData) => AccountData, quiet = false) {
     if (diaryBlockedRef.current) throw new Error(diaryBlockedRef.current);
     if (!ready || !diaryLoadedRef.current) throw new Error('Your diary is still loading. Please try again in a moment.');
     const owner = userRef.current?.id; const turn = revision.current;
@@ -1294,7 +1297,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     }
     // Apply in the tap frame. Phone storage and cloud sync finish behind it.
     apply(next);
-    setError(null);
+    if (!quiet) setError(null);
     setSyncStatus(owner && authKind.current === 'oracle' ? 'syncing' : 'local');
     // Register the persist synchronously, in apply order, so a rapid
     // next edit supersedes this snapshot in the queue instead of writing
@@ -1328,7 +1331,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             : before;
           apply(rollbackTarget);
         }
-        setError(message); setSyncStatus('error');
+        if (!quiet) setError(message);
+        setSyncStatus('error');
       }
       throw new Error(message);
     });
@@ -1338,6 +1342,70 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   function currentMutation(result: { owner: string | undefined; turn: number }): boolean {
     return result.turn === revision.current && result.owner === userRef.current?.id;
   }
+  // Enrichment starts only once the account has a verified credential and
+  // persisted logs. Never delay addFood, and never run on the backgrounded
+  // device or against an old account/session. A fresh foreground activation
+  // queues a bounded recent backfill again.
+  const microBackfillRef = useRef<ReturnType<typeof createMicronutrientBackfill> | null>(null);
+  useEffect(() => {
+    const owner = user?.id;
+    if (!ready || !owner || authKindState !== 'oracle') return;
+    const turn = revision.current;
+    let active = AppState.currentState !== 'background' && AppState.currentState !== 'inactive';
+    const current = () => active && currentMutation({ owner, turn })
+      && authKind.current === 'oracle' && diaryLoadedRef.current && !diaryBlockedRef.current
+      && accountSessionRef.current?.owner === owner;
+    const worker = createMicronutrientBackfill({
+      current,
+      savedLogs: async () => {
+        // No candidate from an optimistic tap before disk persistence.
+        await mutationQueue.current.catch(() => undefined);
+        const persisted = lastPersistedRef.current;
+        return current() && persisted?.owner === owner && persisted.turn === turn
+          ? persisted.data.logs : [];
+      },
+      catalogue: loadIndianFoods,
+      fetchProfile: (identity, signal) => {
+        const token = accountSessionRef.current?.owner === owner ? accountSessionRef.current.token : null;
+        if (!current() || !token) return Promise.reject(new Error('Account changed.'));
+        return oracleFoodMicronutrients(identity, token, signal);
+      },
+      commit: async entries => {
+        if (!current()) return;
+        const candidates = new Map(entries.map(entry => [entry.snapshot.id, entry]));
+        await mutate(data => {
+          if (!current()) return data;
+          let changed = false;
+          const logs = data.logs.map(log => {
+            const candidate = candidates.get(log.id);
+            // Skip every user edit, deletion or replaced row while the
+            // background network call was pending. The new row can get
+            // the cached composition in the next delayed pass instead.
+            if (!candidate || log !== candidate.snapshot || enrichmentIsFresh(log)
+              || enrichmentRequest(log)?.fingerprint !== candidate.enrichment.fingerprint) return log;
+            changed = true;
+            return { ...log, micronutrientEnrichment: candidate.enrichment };
+          });
+          return changed ? { ...data, logs } : data;
+        }, true);
+      },
+    });
+    microBackfillRef.current = worker;
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') { active = true; worker.schedule(); }
+      else { active = false; worker.dispose(); }
+    });
+    worker.schedule();
+    return () => {
+      active = false; worker.dispose(); listener.remove();
+      if (microBackfillRef.current === worker) microBackfillRef.current = null;
+    };
+  // Use refs for live diary/verified account; edits must not recreate or
+  // interrupt active work. The second effect below merely schedules it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, user?.id, authKindState, foregroundTick]);
+  useEffect(() => { microBackfillRef.current?.schedule(); }, [data.logs, syncStatus]);
+
   async function weeklyReportSession(expectedOwner: string): Promise<string> {
     const turn = revision.current;
     const current = () => currentMutation({ owner: expectedOwner, turn }) && authKind.current === 'oracle';

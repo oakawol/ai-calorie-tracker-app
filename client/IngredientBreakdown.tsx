@@ -26,10 +26,12 @@ function IngredientBreakdown({
   food,
   multiplier,
   draft,
+  compact = false,
 }: {
   food: Food;
   multiplier: number;
   draft: IngredientDraftTotals;
+  compact?: boolean;
 }) {
   const { colors, isDark } = useAppTheme();
   const ingredients = scaleIngredientEstimates(food.ingredients, multiplier);
@@ -57,6 +59,26 @@ function IngredientBreakdown({
       totals.fat_g,
       totals.fiber_g,
     );
+
+  // The confirmation sheet already has an editable nutrition total. A
+  // disclosed ingredient list should show contributions, not repeat it.
+  if (compact) {
+    const amount = (value: number | undefined) => value === undefined ? '—' : formatNumber(value) + ' g';
+    return <View style={{ gap: 9 }}>
+      {ingredients.map((item, index) => <View key={index} style={{ paddingHorizontal: 12, paddingVertical: 10, gap: 5, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ color: colors.text, fontSize: 15, fontWeight: '700' }}>{item.name}</Text>
+            <Text style={{ color: colors.muted, fontSize: 12 }}>{item.quantity} · {item.source}</Text>
+          </View>
+          <Text style={{ color: colors.coral, fontSize: 15, fontWeight: '700', flexShrink: 0 }}>{item.estimated_calories} kcal</Text>
+        </View>
+        <Text style={{ color: colors.text, fontSize: 12, lineHeight: 19 }}>Protein {amount(item.protein_g)} · Carbs {amount(item.carbs_g)} · Fat {amount(item.fat_g)}</Text>
+        {(item.fiber_g !== undefined || item.sugar_g !== undefined) && <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18 }}>Fiber {amount(item.fiber_g)} · Sugar {amount(item.sugar_g)}</Text>}
+      </View>)}
+      {!checked && <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18 }}>Ingredient values may differ from the edited total above.</Text>}
+    </View>;
+  }
 
   const unknownNames = (key: 'fiber_g' | 'sugar_g') => ingredients
     .filter(item => item[key] === undefined)

@@ -1,3 +1,4 @@
+import { MICRONUTRIENT_PER_100_MAX } from './micronutrient-enrichment.mjs';
 // Pure request guards shared by server.mjs and its tests: diary
 // document shape, inline photo detection and scanner media sniffing.
 // Keeping these free of server state lets them be unit tested without
@@ -163,6 +164,16 @@ function validateDiaryNested(value, field, depth = 0) {
   for (const [key, entry] of Object.entries(value)) {
     if (entry === undefined || entry === null) continue;
     const path = `${field}.${key}`;
+    if (key === 'micronutrientEnrichment') {
+      if (!isObject(entry) || entry.version !== 1 || typeof entry.fingerprint !== 'string' || entry.fingerprint.length > 4096
+        || !['luna', 'exa_luna'].includes(entry.source) || typeof entry.checkedAt !== 'number' || !Number.isFinite(entry.checkedAt)
+        || entry.checkedAt < 0 || entry.checkedAt > 4102444800000 || !isObject(entry.values)) return path;
+      for (const [nutrient, amount] of Object.entries(entry.values)) {
+        if (!Object.hasOwn(MICRONUTRIENT_PER_100_MAX, nutrient) || typeof amount !== 'number' || !Number.isFinite(amount)
+          || amount <= 0 || amount > MICRONUTRIENT_PER_100_MAX[nutrient] * 200 + 1e-6) return `${path}.values.${nutrient}`;
+      }
+      continue;
+    }
     if (DIARY_NUMBER_OBJECTS.has(key)) {
       if (!isObject(entry)) return path;
       for (const [nutrient, amount] of Object.entries(entry)) {

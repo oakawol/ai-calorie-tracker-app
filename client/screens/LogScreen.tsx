@@ -5,6 +5,12 @@ import { ActivityIndicator, Alert, Animated, Keyboard, KeyboardAvoidingView, Mod
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Linking from 'expo-linking';
+import BicepsFlexed from 'lucide-react-native/icons/biceps-flexed';
+import Boxes from 'lucide-react-native/icons/boxes';
+import Droplet from 'lucide-react-native/icons/droplet';
+import Leaf from 'lucide-react-native/icons/leaf';
+import Soup from 'lucide-react-native/icons/soup';
+import Svg, { Circle, Path } from 'react-native-svg';
 import Camera from 'lucide-react-native/icons/camera';
 import Check from 'lucide-react-native/icons/check';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
@@ -28,6 +34,7 @@ import { FoodLibrary } from '../FoodLibrary';
 import Deferred from '../Deferred';
 import { useMotionAppState } from '../motionEnvironment';
 import { waterIsFloor, waterTotalMl } from '../HydrationCard';
+import { validWaterMl } from '../../shared/water';
 import MicronutrientsCard, { microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import PrivateMealPhoto from '../PrivateMealPhoto';
 import FastImage from '../FastImage';
@@ -55,10 +62,11 @@ import { useNutritionPick } from '../../src/store';
 import { applyCookingStyle, cookingStyleFatDeltaG, cookingStyleForTypedMacro, cookingStyleServingGrams, saturatedFatForCookingStyle, COOKING_STYLE_OPTIONS, type CookingStyle } from '../../src/utils/cookingModifiers';
 import { normalizeFoodName } from '../../src/utils/foodSearch';
 import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
-import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
+import { Button, C, Card, Field, Page, Progress, s } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { formatWaterMl } from '../../shared/appSettingsLogic';
 import { formatMacroGrams } from '../../shared/macroFormat';
+import { formatMicroValue } from '../../shared/microSummary';
 import { fastingGapForDate, fastingHoursToday, fastingWindowLogs } from '../../shared/fasting';
 import { FeedbackBanner, FeedbackPressable, type FeedbackKind } from '../Motion';
 import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
@@ -1025,6 +1033,7 @@ export default function LogScreen() {
     return { entriesByMeal: grouped, caloriesByMeal: calories };
   }, [entries]);
   const entriesWaterFloor = useMemo(() => waterIsFloor(entries), [entries]);
+  const waterUnavailable = useMemo(() => entriesWaterFloor && !dayWaterLogs.some(log => validWaterMl(log.amountMl)) && !entries.some(entry => validWaterMl(entry.waterMl)), [entriesWaterFloor, dayWaterLogs, entries]);
 
   const findSavedRoutine = useMemo(() => {
     // The diary does not need a saved-food search index until a food row or
@@ -2384,25 +2393,34 @@ export default function LogScreen() {
     {busy && <ActivityIndicator color={C.text} />}
   </>;
 
-  // Opaque neutral grouped surfaces on both platforms; the data colors
-  // below carry the nutritional meaning, not the surrounding chrome.
-  const nutritionSurface = C.card;
   const nutritionBorder = C.line;
 
-  // A summary has one surface and hierarchy: calorie hero, then six
-  // equally weighted nutrient rows separated by hairline rules.
-  const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, hero = false) => (
-    <View key={label} style={hero
-      ? { width: '100%', minWidth: 0, gap: 8, paddingBottom: 8 }
-      : { flexGrow: 1, flexBasis: '47%', minWidth: 0, gap: 5, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: nutritionBorder }}
-    >
-      <Text style={[s.sub, { fontSize: 12, lineHeight: 17, fontWeight: '600' }]}>{label}</Text>
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}
-        style={{ color: hero ? C.text : color, fontSize: hero ? 36 : 21, lineHeight: hero ? 43 : 26, letterSpacing: hero ? -1.2 : -0.3, includeFontPadding: true, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{value}</Text>
-      <Text numberOfLines={hero ? undefined : 2} style={[s.sub, { fontSize: 12, lineHeight: 17 }]}>{target}</Text>
-      <Progress value={fraction} color={color} accessibilityLabel={label} accessibilityValueText={value + ', ' + target} />
-    </View>
-  );
+  // Flat, static progress tracks: no per-nutrient Animated.Value or timer.
+  const nutritionTrack = (label: string, fraction: number, color: string, spoken: string, missing = false) => {
+    const fill = Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0;
+    return <View
+      accessible
+      accessibilityRole={missing ? undefined : 'progressbar'}
+      accessibilityLabel={label}
+      accessibilityValue={missing ? { text: spoken } : { min: 0, max: 100, now: Math.round(fill * 100), text: spoken }}
+      style={{ height: 5, backgroundColor: C.cardInner, borderRadius: 4, overflow: 'hidden' }}>
+      {!missing && fill > 0 && <View style={{ height: 5, borderRadius: 4, backgroundColor: color, width: `${fill * 100}%` }} />}
+    </View>;
+  };
+  const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, icon: React.ReactNode, status: 'complete' | 'partial' | 'missing' = 'complete', estimated = false) => {
+    const display = status === 'missing' ? '—' : (estimated ? '≈' : '') + value + (status === 'partial' ? '*' : '');
+    const spoken = status === 'missing' ? 'Not available' : (estimated ? status === 'partial' ? 'Estimated partial total ' : 'Estimated ' : status === 'partial' ? 'At least ' : '') + value;
+    return <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 11, minWidth: 0, paddingVertical: 9, borderBottomColor: nutritionBorder, borderBottomWidth: StyleSheet.hairlineWidth }}>
+      <View style={{ width: 28, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{icon}</View>
+      <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 8, rowGap: 3 }}>
+          <Text style={{ color: C.text, fontWeight: '700', fontSize: 14, lineHeight: 20, flexShrink: 1 }}>{label}</Text>
+          <Text style={{ color: status === 'missing' ? C.muted : color, fontWeight: '700', fontSize: 15, lineHeight: 20, fontVariant: ['tabular-nums'], flexShrink: 1, textAlign: 'right' }}>{display}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '500' }}> / {target}</Text></Text>
+        </View>
+        <View style={{ width: '48%', minWidth: 70 }}>{nutritionTrack(label, fraction, color, spoken + ', ' + target, status === 'missing')}</View>
+      </View>
+    </View>;
+  };
 
   const runRef = useRef(run);
   runRef.current = run;
@@ -2443,14 +2461,38 @@ export default function LogScreen() {
 
   const fiberRow = micros.rows.find(row => row.key === 'fiber_g');
   const sugarRow = micros.rows.find(row => row.key === 'sugar_g');
-  const nutritionSummaryCards = mode === null ? <View style={{ backgroundColor: nutritionSurface, borderColor: nutritionBorder, borderWidth: StyleSheet.hairlineWidth, borderRadius: 20, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 5, flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 0, alignItems: 'stretch' }}>
-    {nutrientCard('Calories', Math.round(total.calories).toLocaleString() + ' kcal', 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + (total.calories > selectedGoals.calories ? Math.round(total.calories - selectedGoals.calories).toLocaleString() + ' over' : Math.round(selectedGoals.calories - total.calories).toLocaleString() + ' left'), selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true)}
-    {nutrientCard('Protein', formatMacroGrams(total.protein), 'of ' + formatMacroGrams(selectedGoals.protein), selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach)}
-    {nutrientCard('Fiber', fiberRow?.known ? (fiberRow.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.fiberG) : 'Unknown', fiberRow?.known ? 'of ' + formatMacroGrams(fiberGoal) + ' · ' + fiberRow.coveragePct + '% known' : 'not enough data', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green)}
-    {nutrientCard('Carbs', formatMacroGrams(total.carbs), 'of ' + formatMacroGrams(selectedGoals.carbs), selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue)}
-    {nutrientCard('Fats', formatMacroGrams(total.fat), 'of ' + formatMacroGrams(selectedGoals.fat), selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow)}
-    {nutrientCard('Sugar', sugarRow?.known ? (sugarRow.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.sugarG) : 'Unknown', sugarRow?.known ? 'of 50 g guide · ' + sugarRow.coveragePct + '% known' : 'not enough data', micros.sugarG / 50, C.pink)}
-    {nutrientCard('Water', (entriesWaterFloor ? '≥' : '') + formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + (entriesWaterFloor ? ' floor total' : ' total'), waterGoal ? waterTotal / waterGoal : 0, C.blue)}
+  const sodiumRow = micros.rows.find(row => row.key === 'sodium_mg');
+  const fiberStatus = !fiberRow?.known ? 'missing' : fiberRow.coveragePct < 100 ? 'partial' : 'complete';
+  const sugarStatus = !sugarRow?.known ? 'missing' : sugarRow.coveragePct < 100 ? 'partial' : 'complete';
+  const waterStatus = waterUnavailable ? 'missing' : entriesWaterFloor ? 'partial' : 'complete';
+  const sodiumStatus = !sodiumRow?.known ? 'missing' : sodiumRow.coveragePct < 100 ? 'partial' : 'complete';
+  const sodiumLimit = sodiumRow?.rda ?? 2300;
+  const sodiumTotal = sodiumRow?.value ?? 0;
+  const hasPartialNutrition = [fiberStatus, sugarStatus, waterStatus, sodiumStatus].includes('partial');
+  const hasMissingNutrition = [fiberStatus, sugarStatus, waterStatus, sodiumStatus].includes('missing');
+  const hasEstimatedNutrition = Boolean(fiberRow?.estimated || sugarRow?.estimated || sodiumRow?.estimated);
+  const caloriesTarget = 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + (total.calories > selectedGoals.calories ? Math.round(total.calories - selectedGoals.calories).toLocaleString() + ' over' : Math.round(selectedGoals.calories - total.calories).toLocaleString() + ' left');
+  const caloriesDisplay = Math.round(total.calories).toLocaleString() + ' kcal';
+  const saltColor = sodiumRow?.known && sodiumTotal >= sodiumLimit ? C.coral : C.lavender;
+  const nutritionSummaryCards = mode === null ? <View style={{ gap: 2 }}>
+    <View style={{ gap: 5, paddingBottom: 14 }}>
+      <Text style={[s.sub, { fontSize: 13, fontWeight: '600' }]}>Calories</Text>
+      <Text style={{ color: C.text, fontSize: 34, lineHeight: 41, letterSpacing: -1.4, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{caloriesDisplay}</Text>
+      <Text style={[s.sub, { fontSize: 13, lineHeight: 18 }]}>{caloriesTarget}</Text>
+      <View style={{ paddingTop: 4 }}>{nutritionTrack('Calories', selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, caloriesDisplay + ', ' + caloriesTarget)}</View>
+    </View>
+    {nutrientCard('Protein', formatMacroGrams(total.protein), formatMacroGrams(selectedGoals.protein), selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach, <BicepsFlexed size={25} color={C.peach} strokeWidth={1.8} />)}
+    {nutrientCard('Carbs', formatMacroGrams(total.carbs), formatMacroGrams(selectedGoals.carbs), selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue, <Soup size={25} color={C.blue} strokeWidth={1.8} />)}
+    {nutrientCard('Fat', formatMacroGrams(total.fat), formatMacroGrams(selectedGoals.fat), selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow, <Droplet size={25} color={C.yellow} strokeWidth={1.8} />)}
+    {nutrientCard('Fiber', formatMacroGrams(micros.fiberG), formatMacroGrams(fiberGoal), fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, <Leaf size={25} color={C.green} strokeWidth={1.8} />, fiberStatus, Boolean(fiberRow?.estimated))}
+    {nutrientCard('Sugar', formatMacroGrams(micros.sugarG), '50 g guide', micros.sugarG / 50, C.pink, <Boxes size={25} color={C.pink} strokeWidth={1.8} />, sugarStatus, Boolean(sugarRow?.estimated))}
+    {nutrientCard('Water', formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact'), waterGoal ? waterTotal / waterGoal : 0, C.blue, <Droplet size={25} color={C.blue} strokeWidth={1.8} />, waterStatus)}
+    {nutrientCard('Sodium', Number(formatMicroValue(sodiumTotal)).toLocaleString(undefined, { maximumFractionDigits: 6 }) + ' mg', sodiumLimit.toLocaleString() + ' mg limit', sodiumLimit ? sodiumTotal / sodiumLimit : 0, saltColor,
+      <Svg width={25} height={25} viewBox="0 0 24 24">
+        <Path d="M8 6h8l3 13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M7 11h10" stroke={saltColor} strokeWidth={1.7} strokeLinejoin="round" fill="none" />
+        <Circle cx={10} cy={15} r={0.8} fill={saltColor} /><Circle cx={14} cy={17} r={0.8} fill={saltColor} />
+      </Svg>, sodiumStatus, Boolean(sodiumRow?.estimated))}
+    {(hasPartialNutrition || hasMissingNutrition || hasEstimatedNutrition) && <Text style={[s.sub, { fontSize: 11, lineHeight: 15, paddingTop: 7 }]}>{[hasEstimatedNutrition ? '≈ Estimated.' : '', hasPartialNutrition ? hasEstimatedNutrition ? '* Partial total.' : '* Recorded minimum.' : '', hasMissingNutrition ? '— Not available.' : ''].filter(Boolean).join(' ')}</Text>}
   </View> : null;
 
   const isLikedRef = useRef(isLiked);
@@ -2515,23 +2557,16 @@ export default function LogScreen() {
   [caloriesByMeal, entriesByMeal, mealSectionOpen, mode, n.deleteFood, n.mealAddStatus, n.savedFoods, n.selectedDate, nutritionBorder, setMessage, themeMode]);
 
   const nutritionView = mode === null && <>
-    {tabletLandscape
-      ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 24 }}>
-          <View style={{ gap: 5, flex: 1, minWidth: 0 }}>
-            <Text style={[s.eyebrow, { color: C.muted }]}>NUTRITION</Text>
-            <Text maxFontSizeMultiplier={1.18} style={[s.title, { color: C.text, fontSize: 38, lineHeight: 46 }]}>{n.selectedDate === today ? 'Today on your plate' : 'Your plate that day'}</Text>
-          </View>
-          <Text style={[s.sub, { textAlign: 'right', paddingBottom: 5 }]}>{entries.length} foods logged · {Math.round(total.calories).toLocaleString()} kcal eaten</Text>
-        </View>
-      : <Heading eyebrow="NUTRITION" title={n.selectedDate === today ? 'Today on your plate' : 'Your plate that day'}
-          subtitle={(n.selectedDate === today ? '' : n.selectedDate + ' · ') + entries.length + ' foods logged · ' + Math.round(total.calories).toLocaleString() + ' kcal eaten'} />}
+    {nutritionDateStrip}
+    <View style={{ flexDirection: tabletLandscape ? 'row' : 'column', alignItems: tabletLandscape ? 'flex-end' : 'flex-start', justifyContent: 'space-between', gap: 4 }}>
+      <Text accessibilityRole="header" style={[s.title, { color: C.text, fontSize: tiny ? 27 : 30, lineHeight: tiny ? 35 : 38, letterSpacing: -0.8 }]}>Nutrition</Text>
+      <Text style={[s.sub, { fontSize: 13.5 }]}>{entries.length} {entries.length === 1 ? 'food' : 'foods'} logged</Text>
+    </View>
     {!!message && <FeedbackBanner kind={messageKind} message={message} />}
     <MealAddStatusPill status={n.mealAddStatus} onDismiss={n.dismissMealAddStatus} />
-    {nutritionDateStrip}
     {tabletLandscape
       ? <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: TABLET_COLUMN_GAP }}>
           <View style={{ flex: 1.08, minWidth: 0, gap: 12 }}>
-            <Text accessibilityRole="header" style={{ color: C.text, fontSize: 21, lineHeight: 28, letterSpacing: -0.45, fontWeight: '700' }}>Nutrition summary</Text>
             {nutritionSummaryCards}
             {fasting}
             <Deferred cacheKey="log-micronutrients" minHeight={320}>
@@ -2546,7 +2581,6 @@ export default function LogScreen() {
           </View>
         </View>
       : <>
-          <Text accessibilityRole="header" style={{ color: C.text, fontSize: 21, lineHeight: 28, letterSpacing: -0.45, fontWeight: '700' }}>Nutrition summary</Text>
           {nutritionSummaryCards}
           <Deferred cacheKey="log-below-fold" minHeight={1150}>
           {fasting}
@@ -2626,6 +2660,24 @@ export default function LogScreen() {
   const typedKnownExtras = { fiber: food?.fiber, sugar: food?.sugar,
     sodium: food?.sodiumMg, saturated: food?.saturatedFat,
     trans: food?.transFat, added: food?.addedSugar };
+  const previewNutrientTile = (key: keyof typeof macroInputs) => {
+    const label = { calories: 'Calories', protein: 'Protein', carbs: 'Carbs', fat: 'Fat', fiber: 'Fiber', sugar: 'Sugar', sodium: 'Sodium', saturated: 'Saturated fat', trans: 'Trans fat', added: 'Added sugar' }[key];
+    const unitLabel = key === 'calories' ? 'kcal' : key === 'sodium' ? 'mg' : 'g';
+    const core = key === 'calories' || key === 'protein' || key === 'carbs' || key === 'fat';
+    const color = key === 'calories' ? C.coral : key === 'protein' ? C.green : key === 'carbs' ? C.blue : key === 'fat' ? C.yellow : C.text;
+    const value = macroInputs[key];
+    return <View key={key} style={{ flex: 1, minWidth: 0, minHeight: 76, paddingHorizontal: 11, paddingVertical: 10, gap: 3, justifyContent: 'center', backgroundColor: C.cardInner, borderColor: C.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: 14 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3, minWidth: 0 }}>
+        <TextInput accessibilityLabel={'Edit ' + label.toLowerCase()} accessibilityHint={'In ' + unitLabel} keyboardType="decimal-pad" selectTextOnFocus value={value}
+          placeholder={core ? '' : '—'} placeholderTextColor={C.muted}
+          onFocus={() => { void hapticStrongSelection(); }}
+          onChangeText={text => core ? editMacro(key, text) : editExtra(key, text)}
+          style={{ flexShrink: 1, minWidth: 20, padding: 0, margin: 0, color, fontSize: tiny ? 21 : 24, lineHeight: 30, fontWeight: '800', includeFontPadding: false, fontVariant: ['tabular-nums'] }} />
+        {!!value && <Text style={{ color, fontSize: 15, fontWeight: '700', flexShrink: 0 }}>{unitLabel}</Text>}
+      </View>
+      <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, fontWeight: '600' }}>{label}</Text>
+    </View>;
+  };
   const showPacketPhotos = Boolean(showPreviewDetails && !typedPreview && food?.needsPackWeight && food.scanFoodType !== 'mixed' && !knownBaseGrams && !food.scanSourceBadges?.includes('back_label'));
   const packetSourceBadges = food?.scanSourceBadges ?? [];
   const packetPhotoSection = showPacketPhotos && food ? <View style={{ gap: 12 }}>
@@ -2736,7 +2788,7 @@ export default function LogScreen() {
     <Modal visible={!!food && !foodCamera.open} transparent statusBarTranslucent animationType="fade" onRequestClose={() => closePreview()}>
       <KeyboardAvoidingView behavior={chatKeyboardBehavior(Platform.OS)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
         <ScrollView style={{ maxHeight: '100%', width: '100%' }} contentContainerStyle={{ alignItems: 'center', paddingVertical: 4 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-          <Card style={{ maxWidth: 500, width: '100%', gap: 13 }}>
+          <Card style={{ maxWidth: 500, width: '100%', gap: 13, backgroundColor: C.card, borderColor: C.line }}>
             <View style={s.row}>
               <Text style={[s.eyebrow, { flex: 1, minWidth: 0 }]}>{editingLog ? 'EDIT LOGGED FOOD' : 'CONFIRM BEFORE YOU LOG'}</Text>
               <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close preview" onPress={() => closePreview()} style={{ width: 38, height: 38, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 999, backgroundColor: C.cardInner }}>
@@ -2756,8 +2808,44 @@ export default function LogScreen() {
                 <Heart color={favorite ? '#FF4D6D' : C.muted} fill={favorite ? '#FF4D6D' : 'transparent'} size={21} />
               </FeedbackPressable>
             </View>}
+            {!typedPreview && !!food?.needsPackWeight && !knownBaseGrams && food.scanFoodType !== 'mixed' && <Button title={food.scanSourceBadges?.includes('back_label') ? 'Retake unreadable label' : 'Read nutrition label'} secondary onPress={() => choosePacketPhotoSource('back')} />}
+            <View style={{ gap: 8 }}>
+              {([['calories', 'protein'], ['carbs', 'fat'], ['fiber', 'sugar']] as const).map(pair => <View key={pair[0]} style={{ flexDirection: 'row', gap: 9, alignItems: 'stretch' }}>
+                {pair.map(key => previewNutrientTile(key))}
+              </View>)}
+            </View>
+            <View style={{ gap: 8 }}>
+              <Text style={s.sub}>Quantity (g)</Text>
+              <View style={s.row}>
+                <FeedbackPressable accessibilityRole="button" accessibilityLabel="Decrease quantity" disabled={!knownBaseGrams}
+                  onPress={() => changeQty(Math.min(qty, Math.max(Math.min(sliderRange.min, qty), Math.round((qty - sliderRange.step) * 100) / 100)))}
+                  style={{ width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
+                  <Minus color={C.text} size={18} />
+                </FeedbackPressable>
+                <View style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 1 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                    <TextInput accessibilityLabel="Type quantity" keyboardType="decimal-pad" selectTextOnFocus value={qtyText} placeholder="Enter grams" placeholderTextColor={C.muted} onChangeText={editQtyText} onBlur={finishQtyText} onEndEditing={finishQtyText} style={{ minWidth: 72, textAlign: 'center', color: C.text, fontSize: 24, lineHeight: 30, fontWeight: '900', includeFontPadding: true, paddingVertical: 0 }} />
+                    <Text style={{ color: C.muted, fontSize: 13, fontWeight: '700' }}>g</Text>
+                  </View>
+                  {!knownBaseGrams && <Text style={[s.sub, { fontSize: 12 }]}>Enter the weight of this portion.</Text>}
+                </View>
+                <FeedbackPressable accessibilityRole="button" accessibilityLabel="Increase quantity" disabled={!knownBaseGrams}
+                  onPress={() => changeQty(Math.max(qty, Math.min(Math.max(sliderRange.max, qty), Math.round((qty + sliderRange.step) * 100) / 100)))}
+                  style={{ width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
+                  <Plus color={C.text} size={18} />
+                </FeedbackPressable>
+              </View>
+              {showPreviewDetails && !!knownBaseGrams && <QuantitySlider value={qty} min={sliderRange.min} max={sliderRange.max} step={sliderRange.step} onChange={changeQty} />}
+            </View>
+            <FeedbackPressable accessibilityRole="button" accessibilityLabel={showPreviewDetails ? 'Hide ingredients and nutrition details' : 'Show ingredients and nutrition details'} accessibilityState={{ expanded: showPreviewDetails }}
+              onPress={() => setShowPreviewDetails(current => !current)}
+              style={{ minHeight: 48, paddingHorizontal: 13, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 9, borderRadius: 14, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: StyleSheet.hairlineWidth }}>
+              <Text style={{ color: C.text, fontSize: 15, fontWeight: '600', flex: 1, minWidth: 0 }}>{food?.ingredients?.length || food?.ingredientsText ? 'Ingredients' : 'Nutrition details'}</Text>
+              {showPreviewDetails ? <ChevronUp size={19} color={C.muted} /> : <ChevronRight size={19} color={C.muted} />}
+            </FeedbackPressable>
             {packetPhotoSection}
-            {!!food?.ingredients?.length && (!typedPreview || food.ingredients.length > 1) && !!scaled && <IngredientBreakdown
+            {showPreviewDetails && !!food?.ingredients?.length && !!scaled && <IngredientBreakdown
+              compact
               food={food}
               multiplier={multiplier}
               draft={{
@@ -2816,41 +2904,14 @@ export default function LogScreen() {
               {!!food.packSizesG?.length && <Text style={[s.sub, { fontSize: 12 }]}>Pack sizes: {food.packSizesG.map(grams => grams >= 1000 ? `${grams / 1000} kg` : `${grams} g`).join(', ')}. Nutrition is per serving, change grams above for your portion.</Text>}
               {!!food.ingredientsText && <Text style={[s.sub, { fontSize: 12 }]}>Ingredients: {food.ingredientsText}</Text>}
             </View>}
-            {!typedPreview && !!food?.needsPackWeight && !knownBaseGrams && food.scanFoodType !== 'mixed' && <Button title={food.scanSourceBadges?.includes('back_label') ? 'Retake unreadable label' : 'Read nutrition label'} secondary onPress={() => choosePacketPhotoSource('back')} />}
-            <View style={{ gap: 8 }}>
-              <Text style={s.sub}>Quantity (g)</Text>
-              <View style={s.row}>
-                <FeedbackPressable accessibilityRole="button" accessibilityLabel="Decrease quantity" disabled={!knownBaseGrams}
-                  onPress={() => changeQty(Math.min(qty, Math.max(Math.min(sliderRange.min, qty), Math.round((qty - sliderRange.step) * 100) / 100)))}
-                  style={{ width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
-                  <Minus color={C.text} size={18} />
-                </FeedbackPressable>
-                <View style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                    <TextInput accessibilityLabel="Type quantity" keyboardType="decimal-pad" selectTextOnFocus value={qtyText} placeholder="Enter grams" placeholderTextColor={C.muted} onChangeText={editQtyText} onBlur={finishQtyText} onEndEditing={finishQtyText} style={{ minWidth: 72, textAlign: 'center', color: C.text, fontSize: 24, lineHeight: 30, fontWeight: '900', includeFontPadding: true, paddingVertical: 0 }} />
-                    <Text style={{ color: C.muted, fontSize: 13, fontWeight: '700' }}>g</Text>
-                  </View>
-                  {!knownBaseGrams && <Text style={[s.sub, { fontSize: 12 }]}>Enter the weight of this portion.</Text>}
-                </View>
-                <FeedbackPressable accessibilityRole="button" accessibilityLabel="Increase quantity" disabled={!knownBaseGrams}
-                  onPress={() => changeQty(Math.max(qty, Math.min(Math.max(sliderRange.max, qty), Math.round((qty + sliderRange.step) * 100) / 100)))}
-                  style={{ width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
-                  <Plus color={C.text} size={18} />
-                </FeedbackPressable>
-              </View>
-              {!!knownBaseGrams && <QuantitySlider value={qty} min={sliderRange.min} max={sliderRange.max} step={sliderRange.step} onChange={changeQty} />}
-            </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-              {(['calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium', 'saturated', 'trans', 'added'] as const).map((key, i) => !showPreviewDetails && i >= 4 && !macroInputs[key] && typedKnownExtras[key as keyof typeof typedKnownExtras] === undefined ? null : <View key={key} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, gap: 6 }}>
-                <Text style={[s.sub, { fontSize: 12 }]}>{{ calories: 'Calories (kcal)', protein: 'Protein (g)', carbs: 'Carbs (g)', fat: 'Fat (g)', fiber: 'Fiber (g)', sugar: 'Sugar (g)', sodium: 'Sodium (mg)', saturated: 'Saturated fat (g)', trans: 'Trans fat (g)', added: 'Added sugar (g)' }[key]}</Text>
-                <TextInput accessibilityLabel={'Edit ' + key} keyboardType="decimal-pad" selectTextOnFocus value={macroInputs[key]}
-                  placeholder={key === 'calories' || key === 'protein' || key === 'carbs' || key === 'fat' ? undefined : showPreviewDetails ? 'Unknown' : '—'}
-                  placeholderTextColor={C.muted}
-                  onFocus={() => { void hapticStrongSelection(); }}
-                  onChangeText={text => key === 'calories' || key === 'protein' || key === 'carbs' || key === 'fat' ? editMacro(key, text) : editExtra(key, text)}
-                  style={[s.input, { minWidth: 0, backgroundColor: C.cardInner, color: [C.coral, C.green, C.blue, C.yellow, C.green, C.pink, C.blue, C.yellow, C.coral, C.pink][i], borderColor: C.line, fontSize: 19, fontWeight: '900' }]} />
-              </View>)}
-            </View>
+            {showPreviewDetails && <View style={{ gap: 8 }}>
+              {([['sodium', 'saturated'], ['trans', 'added']] as const).map(pair => {
+                const keys = pair.filter(key => !typedPreview || macroInputs[key] !== '' || typedKnownExtras[key] !== undefined);
+                return keys.length ? <View key={pair[0]} style={{ flexDirection: 'row', gap: 9, alignItems: 'stretch' }}>
+                  {keys.map(key => previewNutrientTile(key))}
+                </View> : null;
+              })}
+            </View>}
             {showPreviewDetails && !typedPreview && <Text style={[s.sub, { fontSize: 12 }]}>Every shown number is editable. Blank optional numbers stay unknown, not zero. Quantity changes recalculate instantly.</Text>}
             {showPreviewDetails && !typedPreview && !isPackagedFood(food) && <View style={{ gap: 8 }}>
               <Text style={s.sub}>Cooking oil / ghee</Text>
@@ -2934,14 +2995,13 @@ export default function LogScreen() {
                 }} />
               </View>
             </View>}
-            {!typedPreview && <FeedbackPressable accessibilityRole="button" accessibilityLabel={showPreviewDetails ? "Hide details" : "More details"} onPress={() => setShowPreviewDetails(current => !current)}><Text style={[s.sub, { textAlign: "center" }]}>{showPreviewDetails ? "Hide details" : "More details"}</Text></FeedbackPressable>}
             {editingLog
-              ? <Text style={s.sub}>Editing {mealLabel(editingLog.meal)} · {editingLog.date === today ? 'Today' : editingLog.date}. Meal and date stay the same.</Text>
+              ? <Text style={s.sub}>{mealLabel(editingLog.meal)} · {editingLog.date === today ? 'Today' : editingLog.date}</Text>
               : lockedScanTarget
-                ? <Text style={s.sub}>Adding to {mealLabel(lockedScanTarget.meal)} · {lockedScanTarget.date === today ? 'Today (' + lockedScanTarget.date + ')' : lockedScanTarget.date}. {typedPreview ? '' : ' Meal and date are locked from the scan.'}</Text>
+                ? lockedScanTarget.date !== today && <Text style={s.sub}>{mealLabel(lockedScanTarget.meal)} · {lockedScanTarget.date}</Text>
                 : mealSelector}
             {!!message && <FeedbackBanner kind={messageKind} message={message} />}
-            <Button title={editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(confirmMeal)} disabled={busy || !scaled || !editName.trim() || !validGramQuantity || !previewBaseGrams} onPress={() => {
+            <Button title={editingLog ? 'Save changes' : 'Add to ' + mealLabel(confirmMeal)} disabled={busy || !scaled || !editName.trim() || !validGramQuantity || !previewBaseGrams} onPress={() => {
               const sessionAtTap = previewSessionRef.current;
               const fingerprintAtTap = previewFingerprintRef.current;
               if (addingRef.current && addingSessionRef.current === sessionAtTap) return;
@@ -3057,7 +3117,7 @@ export default function LogScreen() {
               void syncFavoriteRoutine(foodToAdd, mealAtTap, favoriteAtTap, originalRoutine)
                 .catch(() => { if (accountOwnerRef.current === ownerAtTap) setMessage(favoriteAtTap ? 'Food added. Favourite save did not finish.' : 'Food added. Favourite removal did not finish.', 'info'); });
             }} />
-            <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim() || !validGramQuantity || !previewBaseGrams} onPress={() => {
+            {showPreviewDetails && <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim() || !validGramQuantity || !previewBaseGrams} onPress={() => {
               const sessionAtTap = previewSessionRef.current;
               const fingerprintAtTap = previewFingerprintRef.current;
               void run(async () => {
@@ -3088,8 +3148,7 @@ export default function LogScreen() {
               closePreview();
               setMessage('Food bookmarked in Saved.', 'success');
               }, sessionAtTap);
-            }} />
-            <Button title="Cancel" secondary onPress={() => { closePreview(); setMessage(''); }} />
+            }} />}
             {busy && <ActivityIndicator color={C.text} />}
 
           </Card>

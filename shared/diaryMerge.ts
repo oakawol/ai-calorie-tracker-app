@@ -1,4 +1,5 @@
 import { sortRecentFoodHistory } from './foodHistory';
+import { validLogEnrichment, withoutLogEnrichment } from './micronutrientEnrichment';
 import type {
   AppSettingsState,
   BiomarkerLog,
@@ -286,7 +287,7 @@ export function withoutFailedMeal<
   const dayLogsBefore = info.dayLogsBefore.filter(entry => !failedIds.has(entry.id));
   const state = normalizeCompletedDayData(data.completedDays, data.completedDayStates)
     .completedDayStates.find(entry => entry.date === info.date);
-  const noLaterEdit = diaryValuesEqual(dayLogsNow, dayLogsBefore)
+  const noLaterEdit = diaryValuesEqual(dayLogsNow.map(withoutLogEnrichment), dayLogsBefore.map(withoutLogEnrichment))
     && state !== undefined
     && !state.completed
     && state.version === info.reopenedVersion;
@@ -472,6 +473,32 @@ function mergeMilestone(local: Milestone, remote: Milestone, ancestor?: Mileston
   return { ...local, ...reaction, comments };
 }
 
+/** Background micronutrients are metadata, not a user edit. Merge food
+ * business fields exactly as before; enrich only the surviving matching
+ * identity. A remote deletion is never resurrected by metadata alone. */
+function mergeFoodLogs(local: FoodLog[], remote: FoodLog[], ancestor?: FoodLog[]): FoodLog[] {
+  const hasEnrichment = local.some(row => row.micronutrientEnrichment) || remote.some(row => row.micronutrientEnrichment) || ancestor?.some(row => row.micronutrientEnrichment);
+  const key = (item: FoodLog) => item.id;
+  if (!hasEnrichment) return mergeCollection(local, remote, ancestor, key);
+  const enriched = new Map<string, FoodLog[]>();
+  for (const rows of [local, remote]) for (const log of rows) {
+    if (!log.micronutrientEnrichment) continue;
+    const group = enriched.get(log.id) ?? [];
+    group.push(log); enriched.set(log.id, group);
+  }
+  return mergeCollection(local.map(withoutLogEnrichment), remote.map(withoutLogEnrichment), ancestor?.map(withoutLogEnrichment), key)
+    .map(log => {
+      let best: FoodLog['micronutrientEnrichment'];
+      for (const candidate of enriched.get(log.id) ?? []) {
+        const value = validLogEnrichment({ ...log, micronutrientEnrichment: candidate.micronutrientEnrichment });
+        if (!value) continue;
+        if (!best || Object.keys(value.values).length > Object.keys(best.values).length ||
+          (Object.keys(value.values).length === Object.keys(best.values).length && value.checkedAt > best.checkedAt)) best = value;
+      }
+      return best ? { ...log, micronutrientEnrichment: best } : log;
+    });
+}
+
 /**
  * Merge a dirty local diary with the cloud diary instead of letting either
  * side overwrite the other. Pure: inputs are not mutated.
@@ -491,7 +518,7 @@ export function mergeDiaryData(local: DiaryData, remote: DiaryData, options: Mer
     // dropping a field this build does not know about yet.
     ...(remote as unknown as Record<string, unknown>),
     ...(local as unknown as Record<string, unknown>),
-    logs: mergeCollection(local.logs, remote.logs, ancestor?.logs, byId),
+    logs: mergeFoodLogs(local.logs, remote.logs, ancestor?.logs),
     weights,
     goals: mergeSection(local.goals, remote.goals, ancestor?.goals, sectionEdited('goals')),
     profile: mergeSection(local.profile, remote.profile, ancestor?.profile, sectionEdited('profile')),
