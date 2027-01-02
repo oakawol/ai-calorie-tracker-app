@@ -14,7 +14,7 @@ export type { ScannerIdentity };
 export const AI_MEAL_PROMPT = `You are a precision nutritionist AI. Analyze the meal in this image and estimate its nutritional content.
 First check whether any edible food, drink, packaged food or nutrition label is actually visible. If the photo shows only a person, animal, object, clothing, scenery, document, screen or anything else with no food, return food_type "not_food", food_name "Not food", serving_description "none", estimated_calories 0, protein_g 0, carbs_g 0, fat_g 0 and confidence "high". Never guess a dish from colours, clothing or background. A person holding or sitting near visible food is still food: classify and estimate only the visible food. A user hint never turns a non food photo into food.
 Then classify the photo in food_type: packet for a branded packaged product front, back_label for a nutrition label, home_meal for unpackaged cooked or raw food, mixed when packaged and unpackaged food are both visible, unclear only when food is visible but classification is truly impossible. Yellow dal in a bowl is home_meal, never packet.
-Read all visible packaging text before estimating. If a branded packaged food is visible, food_name must include the exact brand and exact product and variant printed on the pack, never a generic food name. Include visible claims such as No Palm Oil in food_name when printed. Set brand to the exact printed brand. Set product_variant to the exact printed flavour or variant. Set price_inr only when a printed Indian price is clearly visible. Set claims to clearly printed claims. Set printed_per_serve_calories only when front of pack energy per serve is clearly printed.
+A photo showing the nutrition table is back_label, not front. If a per-100g or per-serving gram basis is readable, return its printed nutrition for that basis and serving_grams (100 for per 100 g); total pack weight is not required. Do not invent printed values. For visible meals estimate edible serving_grams. Read all visible packaging text before estimating. If a branded packaged food is visible, food_name must include the exact brand and exact product and variant printed on the pack, never a generic food name. Include visible claims such as No Palm Oil in food_name when printed. Set brand to the exact printed brand. Set product_variant to the exact printed flavour or variant. Set price_inr only when a printed Indian price is clearly visible. Set claims to clearly printed claims. Set printed_per_serve_calories only when front of pack energy per serve is clearly printed.
 Do not invent pack weight or exact nutrition when pack weight or the nutrition label is not visible. If pack weight is unknown for food_type packet, set needs_pack_weight true, serving_description to "1 pack", and confidence to low or medium. Still give a nonzero typical single pack estimate. For mixed, serving_description must still describe the whole mixed meal. Never return zero calories for visible food except a true zero drink such as water, black coffee, unsweetened tea or a clearly named diet or zero sugar drink. The app will ask the user to confirm pack weight from the back label.
 For a home_meal and for the unpackaged part of a mixed meal, return one ingredient object for every distinct visible food. Never drop a visible ingredient and never combine two foods into one ingredient object. Each ingredient needs its visible quantity, a short honest source such as USDA or typical recipe estimate or label unknown, and calories, protein, carbs and fat for that exact quantity. Always estimate fiber_g and sugar_g for every ingredient from typical nutrition values. Omit an ingredient fiber_g or sugar_g only when that value is truly unknown from the available source. Use 0 only when the food truly has no fiber or no sugar. Never use fake zero for unknown. Fiber and sugar each cannot exceed that ingredient carbs. The total calories, protein, carbs and fat must equal the sum of all ingredient values. Include total fiber_g only when every ingredient fiber is known. Include total sugar_g only when every ingredient sugar is known. Omit sodium_mg, saturated_fat_g, trans_fat_g and added_sugar_g unless they can be estimated reliably or a nutrition label is clearly visible.
 For a front pack photo with food_type packet and unknown pack weight, never invent fiber, sugar, sodium, saturated fat, trans fat, added sugar or an ingredient breakdown. Omit those fields and set needs_pack_weight true unless a nutrition label is clearly visible and printed. This omission rule never applies to mixed ingredients.
@@ -29,6 +29,7 @@ Return ONLY valid JSON with no markdown or extra text, matching this exact schem
   "claims": ["printed claim"],
   "printed_per_serve_calories": number,
   "serving_description": "string (e.g., '1 bowl (~350g)' or '1 pack')",
+  "serving_grams": number,
   "needs_pack_weight": false,
   "pack_weight_grams": number,
   "estimated_calories": number,
@@ -294,7 +295,21 @@ function printedServingFields(estimate: ScannerEstimate) {
   };
 }
 
+function readableLabelPortion(estimate: ScannerEstimate, kind: string): ScannerEstimate | null {
+  if (!['photo', 'label', 'packet'].includes(kind)
+      || !(kind === 'label' || estimate.food_type === 'back_label' || (kind === 'packet'
+        && (!estimate.needs_pack_weight || (estimate.serving_grams && estimate.pack_weight_grams && estimate.serving_grams < estimate.pack_weight_grams * 0.99))))
+      || !(estimate.serving_grams && estimate.serving_grams > 0)) return null;
+  // A readable per-100g or per-serving label supplies a complete scaling
+  // basis without needing to know how many servings are in the whole pack.
+  const { needs_pack_weight: _needsPack, ...portion } = estimate;
+  const badges = (estimate.source_badges ?? []).filter(b => b !== 'front' && b !== 'back_label');
+  return { ...portion, source_badges: [...new Set<ScanSourceBadge>([...(kind === 'packet' ? ['front' as const] : []), 'back_label', ...badges])] };
+}
+
 function cleanPhotoEstimate(estimate: ScannerEstimate, kind: string): ScannerEstimate {
+  const readable = readableLabelPortion(estimate, kind);
+  if (readable) return readable;
   if (kind === 'packet') return cleanPacketEstimate(estimate);
   if (kind === 'label') {
     // One true back label photo. Back badge from code, never a
@@ -548,6 +563,8 @@ async function scanWithOwnKeyModel(body: string, apiKey: string, signal: AbortSi
  * back-label check instead of presenting memory values as label values.
  */
 export function gateUnsearchedPacket(estimate: ScannerEstimate, kind: string): ScannerEstimate {
+  const readable = readableLabelPortion(estimate, kind);
+  if (readable) return readable;
   if (kind === 'photo' || kind === 'voice') {
     if (estimate.food_type === 'home_meal') return preserveHomeMealEstimate(estimate);
     if (isMixedPacketEstimate(estimate, kind)) return preserveMixedPacketEstimate(estimate, kind);
@@ -585,6 +602,8 @@ export async function enrichEstimateWithOwnKeyPacketSearch(
   signal: AbortSignal,
   kind: string,
 ): Promise<ScannerEstimate> {
+  const readable = readableLabelPortion(estimate, kind);
+  if (readable) return readable;
   if ((kind === 'photo' || kind === 'voice') && estimate.food_type === 'home_meal') {
     return preserveHomeMealEstimate(estimate);
   }

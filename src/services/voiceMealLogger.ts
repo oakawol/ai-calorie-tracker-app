@@ -11,7 +11,7 @@ import { TRANSCRIBE_CUSTOM_VOCABULARY, TRANSCRIBE_RECORDED_MODEL } from '../../s
 import { geminiStopError, isGeminiStopError } from '../../shared/geminiErrors';
 import { MAX_OPENAI_MODEL_LENGTH, openAiContentText, openAiRanOutOfTokens } from '../../shared/openAiContent';
 
-export interface VoiceMealInput { text?: string; audioBase64?: string; mimeType?: string; correction?: boolean }
+export interface VoiceMealInput { text?: string; audioBase64?: string; mimeType?: string; correction?: boolean; typedMeal?: boolean }
 export interface VoiceAudioPayload { audioBase64: string; mimeType: string }
 
 export const VOICE_MEAL_PROMPT = buildVoiceParsePrompt('char roti aur thoda sa chawal');
@@ -61,6 +61,10 @@ const RESPONSE_SCHEMA = {
   required: ['food_type', 'food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'ingredients', 'confidence'],
 };
 
+const TYPED_RESPONSE_SCHEMA = { ...RESPONSE_SCHEMA, properties: { ...RESPONSE_SCHEMA.properties,
+  sodium_mg: { type: 'number' }, saturated_fat_g: { type: 'number' },
+  trans_fat_g: { type: 'number' }, added_sugar_g: { type: 'number' },
+} };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -83,7 +87,7 @@ function normalizeInput(input: VoiceMealInput): VoiceMealInput {
     if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 2000) {
       throw new Error('Describe your meal in up to 2,000 characters.');
     }
-    return { text: input.text.trim(), correction: input.correction === true };
+    return { text: input.text.trim(), correction: input.correction === true, ...(input.typedMeal === true ? { typedMeal: true } : {}) };
   }
   if (typeof input.audioBase64 !== 'string' || input.audioBase64.length > MAX_AUDIO_BASE64) {
     throw new Error('The recording is too large. Record a meal description of up to 3 minutes.');
@@ -93,6 +97,12 @@ function normalizeInput(input: VoiceMealInput): VoiceMealInput {
   }
   if (typeof input.mimeType !== 'string') throw new Error('The recording format is missing. Please record your meal again.');
   return { audioBase64: input.audioBase64, mimeType: normalizeAudioMimeType(input.mimeType) };
+}
+
+function typedMissingCount(estimate: ScannerEstimate): number {
+  return [estimate.fiber_g, estimate.sugar_g, estimate.sodium_mg,
+    estimate.saturated_fat_g, estimate.trans_fat_g, estimate.added_sugar_g]
+    .filter(value => value === undefined).length;
 }
 
 function assertFiberSugarKnownOrHonestlyUnknown(estimate: ScannerEstimate): void {
@@ -322,12 +332,22 @@ async function estimateWithOpenAiCompatible(
 ): Promise<ScannerEstimate> {
   const transcript = cleanTranscript(input.text ?? '');
   let lastError: unknown;
+  let bestTyped: ScannerEstimate | undefined;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const estimate = await openAiJson(buildVoiceParsePrompt(transcript, attempt > 0), config, signal);
+      const estimate = await openAiJson(buildVoiceParsePrompt(transcript, attempt > 0, input.typedMeal === true), config, signal);
       if (estimate === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
       const validated = validateEstimate(estimate, { requireIngredients: true, kind: 'voice' });
       const matched = input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
+      if (input.typedMeal) {
+        assertFiberSugarKnownOrHonestlyUnknown(matched);
+        if (!bestTyped || typedMissingCount(matched) < typedMissingCount(bestTyped)) bestTyped = matched;
+        if (!typedMissingCount(matched)) return matched;
+        // One bounded retry may supply optional values absent in the first
+        // estimate; never merge nutrients from incompatible portion estimates.
+        if (attempt === 0) continue;
+        return bestTyped;
+      }
       if (matched.food_type === 'home_meal') {
         const homeMeal = preserveHomeMealEstimate(matched);
         assertFiberSugarKnownOrHonestlyUnknown(homeMeal);
@@ -344,9 +364,10 @@ async function estimateWithOpenAiCompatible(
       if (signal.aborted) throw error;
       // A rejected key, quota or connection answer will not change on
       // an instant retry, and each retry would bill the user again.
-      if (error instanceof Error && /provider rejected|quota|Could not reach|temporarily unavailable|base URL|model name/.test(error.message)) throw error;
+      if (error instanceof Error && /provider rejected|quota|Could not reach|temporarily unavailable|base URL|model name/.test(error.message)) { if (bestTyped) return bestTyped; throw error; }
     }
   }
+  if (bestTyped && !signal.aborted) return bestTyped;
   throw lastError instanceof Error ? lastError : new Error('No meal was understood. Please try again.');
 }
 
@@ -640,6 +661,7 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
     if (reference) return reference;
   }
   let lastError: unknown;
+  let bestTyped: ScannerEstimate | undefined;
   // Packet search runs once for this meal, even when the parse is
   // retried. A second search would bill the user key again for the
   // same pack. The first search result is reused for the same pack
@@ -649,10 +671,19 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
   let packetSearchResult: ScannerEstimate | null = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const estimate = await geminiJson([{ text: buildVoiceParsePrompt(transcript, attempt > 0) }], RESPONSE_SCHEMA, apiKey, signal);
+      const estimate = await geminiJson([{ text: buildVoiceParsePrompt(transcript, attempt > 0, input.typedMeal === true) }], input.typedMeal ? TYPED_RESPONSE_SCHEMA : RESPONSE_SCHEMA, apiKey, signal);
       if (estimate === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
       const validated = validateEstimate(estimate, { requireIngredients: true, kind: 'voice' });
       const matched = input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
+      if (input.typedMeal) {
+        assertFiberSugarKnownOrHonestlyUnknown(matched);
+        if (!bestTyped || typedMissingCount(matched) < typedMissingCount(bestTyped)) bestTyped = matched;
+        if (!typedMissingCount(matched)) return matched;
+        // One bounded retry may supply optional values absent in the first
+        // estimate; never merge nutrients from incompatible portion estimates.
+        if (attempt === 0) continue;
+        return bestTyped;
+      }
       if (matched.food_type === 'home_meal') {
         const homeMeal = preserveHomeMealEstimate(matched);
         assertFiberSugarKnownOrHonestlyUnknown(homeMeal);
@@ -734,9 +765,10 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
       // change on an instant retry, and each retry bills the user
       // again. Show the exact reason at once, like the provider
       // path already does.
-      if (isGeminiStopError(error)) throw error;
+      if (isGeminiStopError(error)) { if (bestTyped) return bestTyped; throw error; }
     }
   }
+  if (bestTyped && !signal.aborted) return bestTyped;
   throw lastError instanceof Error ? lastError : new Error('No meal was understood. Please record again.');
 }
 
@@ -749,7 +781,7 @@ function checkVoiceRequest<T>(signal: AbortSignal | undefined, value: T): T {
 export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: AbortSignal): Promise<ScannerEstimate> {
   checkVoiceRequest(externalSignal, undefined);
   const normalized = normalizeInput(input);
-  if (normalized.text !== undefined && !normalized.correction) {
+  if (normalized.text !== undefined && !normalized.correction && !normalized.typedMeal) {
     const reference = referenceVoiceMeal(cleanTranscript(normalized.text));
     if (reference) return reference;
   }

@@ -1,4 +1,4 @@
-import { compareMediaBatchOrder, createMediaBatchClientId, mediaBatchIdentity, sameMinuteChatRun } from '../../shared/mediaBatch';
+import { compareMediaBatchOrder, createMediaBatchClientId, mediaBatchInfo, mediaBatchIdentity, sameMinuteChatRun } from '../../shared/mediaBatch';
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Dimensions, Easing, FlatList, Image, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
@@ -133,7 +133,7 @@ import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
 import { cancelVideoUpload, isMissingVideoUploadSource, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, watchVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
 import { captureRoomCacheWriteFence, type RoomCacheWriteFence, clearRoomCache, clearRoomTombstones, flushCachedRooms, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
-import { activeChatMediaCacheAccount, clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
+import { activeChatMediaCacheAccount, captureChatMediaSession, clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
 import { protectRoomReplyQuote, restoreRoomReplyQuotes, scrubRoomReplyQuote, scrubRoomReplyQuotes } from '../../shared/roomReplyPrivacy';
 import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, reconcileRoomHistoryRows, plainValuesEqual, staleRoomCreation, isStaleRoomMessageUpdate, createRoomRemovalTracker, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, ownReadCursorIds, roomReadCursorCovers, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
@@ -1946,38 +1946,73 @@ function AlbumTile({ roomId, message, style, overlay, individualReaction = false
   );
 }
 
-function AlbumVideoTile({ roomId, message, overlay, onPress, onLongPress }: { roomId: string; message: RoomMessage; overlay?: string; onPress: () => void; onLongPress: () => void }) {
-  const identity = `${roomId}|${message.id}`;
+// Keyed by account/room/message at each call site. Native decode callbacks can arrive
+// twice, after a new poster was installed, or after the row unmounted.
+function ChatVideoPoster({ roomId, message, album = false }: { roomId: string; message: RoomMessage; album?: boolean }) {
+  const session = useMemo(captureChatMediaSession, []);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const ready = !message.queued && !message.deleted && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed';
+  const [shown, setShown] = useState(() => ({ uri: roomMediaThumbCachedUriSync(roomId, message) }));
+  const current = useRef(shown);
+  const handled = useRef<typeof shown | null>(null);
+  current.current = shown;
   const messageRef = useRef(message);
   messageRef.current = message;
-  const [thumbState, setThumbState] = useState(() => ({identity,uri:roomMediaThumbCachedUriSync(roomId,message)}));
-  const thumb = thumbState.identity === identity ? thumbState.uri : null;
-  const setThumb = useCallback((uri:string|null) => setThumbState({identity,uri}), [identity]);
   const [retry, setRetry] = useState(0);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!failed) return undefined;
-    return subscribePhotoThumbRetry(() => { setFailed(false); setRetry(value => value + 1); });
-  }, [failed]);
+    if (!ready || !failed) return;
+    return subscribePhotoThumbRetry(() => {
+      if (!mounted.current || !session()) return;
+      setFailed(false);
+      setRetry(value => value + 1);
+    });
+  }, [failed, ready, session]);
   useEffect(() => {
+    const item = messageRef.current;
     let alive = true;
-    const current = messageRef.current;
-    const cached = roomMediaThumbCachedUriSync(roomId, current);
-    if (cached) { setThumb(cached); setFailed(false); return () => { alive = false; }; }
-    setThumb(null);
-    if (current.mediaStatus !== 'processing' && current.mediaStatus !== 'failed') {
-      void roomVideoThumbDataUri(roomId, current.id, current)
-        .then(value => { if (alive) { setThumb(value); setFailed(false); } })
-        .catch(() => { if (alive) setFailed(true); });
+    const show = (uri: string | null) => {
+      if (alive && session()) setShown(previous => previous.uri === uri ? previous : { uri });
+    };
+    if (!session()) return;
+    const saved = roomMediaThumbCachedUriSync(roomId, item);
+    if (saved) { show(saved); setFailed(false); }
+    else if (ready) {
+      void roomVideoThumbDataUri(roomId, item.id, item).then(uri => {
+        if (alive && session()) { show(uri); setFailed(false); }
+      }).catch(() => { if (alive && session()) setFailed(true); });
     }
     return () => { alive = false; };
-  }, [roomId, identity, message.id, message.mediaStatus, retry, setThumb]);
-  return <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={overlay ? 'Show all media' : 'Open video'} hitSlop={0} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={{ flex: 1, height: '100%', overflow: 'hidden', backgroundColor: '#111111', alignItems: 'center', justifyContent: 'center' }}>
-    {!!thumb && <FastImage uri={thumb} recyclingKey={`${roomId}|${message.id}|album-video`} cachePolicy="memory-disk" style={StyleSheet.absoluteFillObject} resizeMode="cover" onError={() => {
-      if (retry >= 2) { setThumb(null); setFailed(true); return; }
-      evictCachedRoomThumb(roomId, message); setThumb(null); setRetry(value => value + 1);
-    }} />}
-    {message.mediaStatus === 'processing' ? <ActivityIndicator color="#FFFFFF" /> : message.mediaStatus === 'failed' ? <Text style={{color:'#FFFFFF',fontSize:11}}>Retry video</Text> : <View style={{width:38,height:38,borderRadius:19,backgroundColor:'rgba(0,0,0,0.55)',alignItems:'center',justifyContent:'center'}}><Play size={19} color="#FFFFFF" /></View>}
+  }, [roomId, ready, retry, session]);
+  if (!shown.uri) return album ? null : <View style={[styles.imageBox, { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.35)' }]} />;
+  const handleError = () => {
+    if (!mounted.current || !session() || handled.current === shown || current.current !== shown) return;
+    handled.current = shown;
+    const item = messageRef.current;
+    const saved = roomMediaThumbCachedUriSync(roomId, item);
+    if (saved && saved !== shown.uri) { setShown({ uri: saved }); return; }
+    // Even after exhausting immediate retries, evict the broken version.
+    // Reconnect must be able to fetch a healthy copy rather than reuse it.
+    evictCachedRoomThumb(roomId, item);
+    setShown({ uri: null });
+    if (ready && retry < 2) setRetry(value => value + 1);
+    else if (ready) setFailed(true);
+  };
+  return <FastImage uri={shown.uri} recyclingKey={album ? `${roomId}|${message.id}|album-video` : message.id}
+    cachePolicy="memory-disk" style={album ? StyleSheet.absoluteFillObject : [styles.imageBox, { position: 'absolute' }]}
+    resizeMode="cover" onError={handleError} />;
+}
+
+function AlbumVideoTile({ roomId, message, overlay, onPress, onLongPress }: { roomId: string; message: RoomMessage; overlay?: string; onPress: () => void; onLongPress: () => void }) {
+  const unavailable = message.mediaStatus === 'processing' || message.mediaStatus === 'failed';
+  const statusLabel = message.mediaStatus === 'failed' ? 'Video unavailable' : 'Video processing';
+  return <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={overlay ? 'Show all media' : unavailable ? statusLabel : 'Open video'} hitSlop={0} onPress={overlay || !unavailable ? onPress : undefined} onLongPress={onLongPress} delayLongPress={350} style={{ flex: 1, height: '100%', overflow: 'hidden', backgroundColor: '#111111', alignItems: 'center', justifyContent: 'center' }}>
+    <ChatVideoPoster key={JSON.stringify([activeChatMediaCacheAccount(), roomId, message.id])} roomId={roomId} message={message} album />
+    {message.mediaStatus === 'processing' ? <ActivityIndicator color="#FFFFFF" /> : message.mediaStatus === 'failed' ? <Text style={{color:'#FFFFFF',fontSize:11}}>Video unavailable</Text> : <View style={{width:38,height:38,borderRadius:19,backgroundColor:'rgba(0,0,0,0.55)',alignItems:'center',justifyContent:'center'}}><Play size={19} color="#FFFFFF" /></View>}
     <Text style={{position:'absolute',bottom:5,right:6,color:'#FFFFFF',fontSize:11,fontWeight:'800',backgroundColor:'rgba(0,0,0,0.55)',borderRadius:8,paddingHorizontal:4}}>{durationLabel(message.durationMs)}</Text>
     {!!message.reactions?.length && <Text style={{position:'absolute',top:5,left:5,color:'#FFFFFF',fontSize:10,backgroundColor:'rgba(0,0,0,0.65)',padding:3,borderRadius:8}}>{reactionChipSummary(message.reactions).label}</Text>}
     {!!overlay && <View style={[StyleSheet.absoluteFillObject,{backgroundColor:'rgba(0,0,0,0.55)',alignItems:'center',justifyContent:'center'}]}><Text style={{color:'#FFFFFF',fontSize:26,fontWeight:'900'}}>{overlay}</Text></View>}
@@ -1985,7 +2020,8 @@ function AlbumVideoTile({ roomId, message, overlay, onPress, onLongPress }: { ro
 }
 
 function AlbumBubble({ roomId, messages, onOpen, onOpenVideo, onLongPress, safeMode = false }: { roomId: string; messages: RoomMessage[]; onOpen: (message: RoomMessage, album: RoomMessage[]) => void; onOpenVideo: (message: RoomMessage) => void; onLongPress: (message: RoomMessage) => void; safeMode?: boolean }) {
-  const mixed = Boolean(messages[0] && mediaBatchIdentity(messages[0]));
+  const batch = messages[0] && mediaBatchInfo(messages[0]);
+  const mixed = !!batch;
   const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState(0);
   const sorted = useMemo(() => [...messages].sort(mixed ? compareMediaBatchOrder : (a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt), [messages, mixed]);
@@ -1997,7 +2033,13 @@ function AlbumBubble({ roomId, messages, onOpen, onOpenVideo, onLongPress, safeM
   // blank slots, so the row never jumps as photos arrive. The
   // overlay counts the photos past the layout, not past the
   // photos loaded so far.
-  const { layoutCount, extra, height } = albumGridLayout(albumTotal, safeMode || mixed);
+  const { layoutCount, extra, height: loadedHeight } = albumGridLayout(albumTotal, safeMode || mixed);
+  // A mixed batch arrives one file at a time. Reserve its final collapsed
+  // height immediately, but lay out only present tiles: unsent/deleted items
+  // must not produce phantom tiles, a +N badge, or empty gallery pages.
+  // A removed or never-delivered sibling can leave a single tile forever.
+  // It fills its frame, never larger than the normal single-tile frame.
+  const height = batch ? Math.min(albumGridLayout(batch.count, true).height, albumGridLayout(1, true).height) : loadedHeight;
   const lastPage = Math.max(0, Math.ceil(sorted.length / 4) - 1);
   const currentPage = Math.min(lastPage, page);
   const shown = expanded && mixed ? sorted.slice(currentPage * 4, currentPage * 4 + 4) : sorted.slice(0, layoutCount);
@@ -2080,25 +2122,6 @@ function AlbumBubble({ roomId, messages, onOpen, onOpenVideo, onLongPress, safeM
 
 function VideoBubble({ roomId, message, colors, onOpen, onLongPress }: { roomId: string; message: RoomMessage; colors: ReturnType<typeof useAppTheme>['colors']; onOpen: (message: RoomMessage) => void; onLongPress?: (message: RoomMessage) => void }) {
   const dm = dmChatTheme(useColorScheme());
-  const [thumb, setThumb] = useState<string | null>(() => roomMediaThumbCachedUriSync(roomId, message));
-  const [thumbRetry, setThumbRetry] = useState(0);
-  const [thumbFailed, setThumbFailed] = useState(false);
-  useEffect(() => {
-    if (!thumbFailed) return undefined;
-    return subscribePhotoThumbRetry(() => {
-      setThumbFailed(false);
-      setThumbRetry(current => current + 1);
-    });
-  }, [thumbFailed]);
-  useEffect(() => {
-    let alive = true;
-    const saved = roomMediaThumbCachedUriSync(roomId, message);
-    if (saved) { setThumb(saved); setThumbFailed(false); return () => { alive = false; }; }
-    roomVideoThumbDataUri(roomId, message.id, message)
-      .then(value => { if (alive) { setThumb(value); setThumbFailed(false); } })
-      .catch(() => { if (alive) setThumbFailed(true); });
-    return () => { alive = false; };
-  }, [roomId, message.id, message.mediaStatus, thumbRetry]);
   if (message.mediaStatus === 'processing') {
     return (
       <View style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
@@ -2113,14 +2136,7 @@ function VideoBubble({ roomId, message, colors, onOpen, onLongPress }: { roomId:
   }
   return (
     <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open video full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={onLongPress ? () => onLongPress(message) : undefined} delayLongPress={350} style={styles.imageBox}>
-      {thumb
-        ? <FastImage uri={thumb} recyclingKey={message.id} cachePolicy="memory-disk" style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" onError={() => {
-            if (thumbRetry >= 2) { setThumb(null); setThumbFailed(true); return; }
-            evictCachedRoomThumb(roomId, message);
-            setThumb(null);
-            setThumbRetry(current => current + 1);
-          }} />
-        : <View style={[styles.imageBox, { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.35)' }]} />}
+      <ChatVideoPoster key={JSON.stringify([activeChatMediaCacheAccount(), roomId, message.id])} roomId={roomId} message={message} />
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
         <View style={[styles.voicePlay, { backgroundColor: 'rgba(0,0,0,0.55)', width: 52, height: 52, borderRadius: 26 }]}>
           <Play size={24} color="#fff" />

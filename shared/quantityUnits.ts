@@ -92,6 +92,7 @@ const PER_PIECE_BEFORE = new RegExp(`\\b(?:each|per\\s+${PIECE_WORDS})\\b[^0-9]{
  * total weight is not a per piece weight.
  */
 export function perPieceGrams(text: string): number | null {
+  if (!text) return null;
   const lower = ` ${String(text || '').toLowerCase()} `;
   if (ambiguousWeight(lower) || PER_SERVING.test(lower)) return null;
   const pattern = new RegExp(`(${QUANTITY})\\s*${WEIGHT_UNIT}\\b`, 'g');
@@ -111,6 +112,26 @@ export interface MultipackGrams {
   totalGrams: number;
 }
 
+// Fixed patterns are shared across products; parse the whole quantity token
+// so "1/2 kg x 4" cannot match its denominator as "2 kg x 4".
+const packContainer = '(?:packs?|packets?|boxes|box|cartons?|sets?|trays?|bags?)';
+const groupedPackForms = [
+  new RegExp(`(${QUANTITY})\\s*${packContainer}\\s+of\\s+(${QUANTITY})\\s*[x\\u00d7*]\\s*(${QUANTITY})\\s*${WEIGHT_UNIT}\\b`),
+  new RegExp(`(${QUANTITY})\\s*${packContainer}\\s+of\\s+(${QUANTITY})\\s*${PIECE_WORDS}\\s+of\\s+(${QUANTITY})\\s*${WEIGHT_UNIT}\\b`),
+];
+const packForms: [RegExp, boolean][] = [
+  [new RegExp(`(${QUANTITY})\\s*[x\\u00d7*]\\s*(${QUANTITY})\\s*${WEIGHT_UNIT}\\b`), true],
+  [new RegExp(`(${QUANTITY})\\s*${WEIGHT_UNIT}\\b\\s*[x\\u00d7*]\\s*(${QUANTITY})(?![\\w${VULGAR}]|\\.\\d|\\s*\\/\\s*\\d)`), false],
+  [new RegExp(`(${QUANTITY})\\s*${PIECE_WORDS}\\s+of\\s+(${QUANTITY})\\s*${WEIGHT_UNIT}\\b`), true],
+  [new RegExp(`\\b(?:pack|box|set) of\\s*(${QUANTITY})\\b[^0-9]{0,24}?(${QUANTITY})\\s*${WEIGHT_UNIT}\\b\\s*(?:each|per\\b)`), true],
+  [new RegExp(`(${QUANTITY})\\s*[- ]pack\\b[^0-9]{0,24}?(${QUANTITY})\\s*${WEIGHT_UNIT}\\b\\s*(?:each|per\\b)`), true],
+];
+
+function packNumber(token: string): number {
+  const simple = Number(token);
+  return Number.isFinite(simple) ? simple : quantityValue(token) ?? 0;
+}
+
 /**
  * An explicit multipack names its own total: 6 x 50 g,
  * 50 g x 6, 6 packs of 50 g, pack of 6 at 50 g each.
@@ -118,36 +139,24 @@ export interface MultipackGrams {
  */
 export function multipackGrams(text: string): MultipackGrams | null {
   const lower = String(text || '').toLowerCase();
-  if (ambiguousWeight(lower) || COUNT_RANGE.test(lower) || PER_SERVING.test(lower)) return null;
+  if (!lower.trim() || ambiguousWeight(lower) || COUNT_RANGE.test(lower) || PER_SERVING.test(lower)) return null;
   // Boxes and packs around a multipack multiply too.
   // Two boxes of six bars at fifteen grams name twelve bars.
-  const container = '(?:packs?|packets?|boxes|box|cartons?|sets?|trays?|bags?)';
-  const groupedForms = [
-    new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${container}\\s+of\\s+(\\d+(?:\\.\\d+)?)\\s*[x\\u00d7*]\\s*(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b`),
-    new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${container}\\s+of\\s+(\\d+(?:\\.\\d+)?)\\s*${PIECE_WORDS}\\s+of\\s+(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b`),
-  ];
-  for (const pattern of groupedForms) {
+  for (const pattern of groupedPackForms) {
     const match = lower.match(pattern);
     if (!match) continue;
-    const count = Number(match[1]) * Number(match[2]);
-    const per = weightGrams(Number(match[3]), match[4]!);
+    const count = packNumber(match[1]!) * packNumber(match[2]!);
+    const per = weightGrams(packNumber(match[3]!), match[4]!);
     if (!Number.isInteger(count) || count < 2 || count > 200 || !(per > 0)) continue;
     const totalGrams = Math.round(count * per * 10) / 10;
     if (totalGrams > 50000) continue;
     return { count, perGrams: Math.round(per * 10) / 10, totalGrams };
   }
-  const forms: [RegExp, boolean][] = [
-    [new RegExp(`(\\d+(?:\\.\\d+)?)\\s*[x\\u00d7*]\\s*(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b`), true],
-    [new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b\\s*[x\\u00d7*]\\s*(\\d+(?:\\.\\d+)?)\\b`), false],
-    [new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${PIECE_WORDS}\\s+of\\s+(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b`), true],
-    [new RegExp(`\\b(?:pack|box|set) of\\s*(\\d+(?:\\.\\d+)?)\\b[^0-9]{0,24}(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b\\s*(?:each|per\\b)`), true],
-    [new RegExp(`(\\d+(?:\\.\\d+)?)\\s*[- ]pack\\b[^0-9]{0,24}(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b\\s*(?:each|per\\b)`), true],
-  ];
-  for (const [pattern, countFirst] of forms) {
+  for (const [pattern, countFirst] of packForms) {
     const match = lower.match(pattern);
     if (!match) continue;
-    const count = Number(countFirst ? match[1] : match[3]);
-    const per = weightGrams(Number(countFirst ? match[2] : match[1]), countFirst ? match[3]! : match[2]!);
+    const count = packNumber((countFirst ? match[1] : match[3])!);
+    const per = weightGrams(packNumber((countFirst ? match[2] : match[1])!), countFirst ? match[3]! : match[2]!);
     if (!Number.isInteger(count) || count < 2 || count > 200 || !(per > 0)) continue;
     const totalGrams = Math.round(count * per * 10) / 10;
     if (totalGrams > 50000) continue;

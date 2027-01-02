@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import Animated, { cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from 'react-native-reanimated';
 import { C } from './ui';
+import { isMilkDrinkName } from '../shared/foodSpritePolicy';
 import Svg, { Circle, Ellipse, Path, Polygon, Rect } from 'react-native-svg';
 
 interface FoodSpriteProps {
@@ -17,9 +18,12 @@ type SpriteKind =
   | 'coffee' | 'drink' | 'juice' | 'samosa' | 'pakoda' | 'paneer' | 'chicken'
   | 'egg' | 'fish' | 'meat' | 'milk' | 'yogurt' | 'sweet' | 'cake' | 'icecream'
   | 'burger' | 'pizza' | 'pasta' | 'noodles' | 'sandwich' | 'fries' | 'soup'
-  | 'salad' | 'nuts' | 'packaged' | 'bread' | 'dosa' | 'idli' | 'thali' | 'bowl';
+  | 'salad' | 'nuts' | 'bread' | 'dosa' | 'idli' | 'thali' | 'bowl';
 
-export function detectFoodSpriteKind(name: string, category = '', brand = '', barcode = ''): SpriteKind {
+export function detectFoodSpriteKind(name: string, category = '', _brand = '', _barcode = ''): SpriteKind {
+  // Prefer a recognized milk drink name over a generic product category
+  // (e.g. Dairy and Egg Products), which otherwise matches 'egg'.
+  if (isMilkDrinkName(name)) return 'milk';
   const text = `${name} ${category}`.toLowerCase();
   const has = (...words: string[]) => words.some(word => text.includes(word));
   if (has('biryani', 'pulao', 'pulav')) return 'biryani';
@@ -63,8 +67,9 @@ export function detectFoodSpriteKind(name: string, category = '', brand = '', ba
   if (has('almond', 'cashew', 'walnut', 'peanut', 'pistachio', 'nuts', 'seeds', 'makhana', 'dry fruit')) return 'nuts';
   if (has('rice', 'chawal', 'khichdi', 'upma', 'poha', 'quinoa', 'oats', 'cereal', 'muesli', 'granola')) return 'rice';
   if (has('sabzi', 'sabji', 'curry', 'masala', 'vegetable', 'gravy', 'bharta', 'kofta', 'korma')) return 'sabzi';
-  if (barcode || brand || has('packaged', 'packet', 'chips', 'namkeen')) return 'packaged';
   if (has('drink', 'beverage')) return 'drink';
+  // An unknown packaged item uses the neutral edible-food bowl, not a
+  // made-up wrapper. Retain the optional metadata arguments for callers.
   return 'bowl';
 }
 
@@ -110,7 +115,6 @@ export default React.memo(function FoodSprite({ name, category, brand, barcode, 
   const kind = detectFoodSpriteKind(name, category, brand, barcode);
   const variant = hash(name.toLowerCase()) % 4;
   const fruitColors = ['#D93A2B', '#F59E0B', '#7C3AED', '#22A447'];
-  const packColors = ['#D94F30', '#2563EB', '#16A34A', '#9333EA'];
   useEffect(() => {
     if (reducedMotion) {
       scale.value = 1;
@@ -268,13 +272,6 @@ export default React.memo(function FoodSprite({ name, category, brand, barcode, 
           <Ellipse cx={24} cy={36} rx={16} ry={6} fill="#E7D8BE" stroke="#B97935" />
           {[[16,27],[24,22],[32,27],[20,32],[29,32]].map(([x,y],i) =>
             <Ellipse key={i} cx={x} cy={y} rx={6} ry={8} fill={i % 2 ? '#B97935' : '#D99A4E'} stroke="#7C4A21" transform={`rotate(${i * 18 - 30} ${x} ${y})`} />)}
-        </>}
-        {kind === 'packaged' && <>
-          <Rect x={13} y={8} width={22} height={34} rx={4} fill={packColors[variant]} stroke="#5D3A18" strokeWidth={1.6} />
-          <Rect x={13} y={14} width={22} height={7} fill="#FFF7E8" />
-          <Circle cx={24} cy={29} r={7} fill="#FFF7E8" />
-          <Dots points={[[21,27],[27,27],[24,32]]} fill={packColors[variant] ?? '#D94F30'} r={1.7} />
-          <Rect x={17} y={38} width={14} height={2.4} fill="#FFF7E8" opacity={0.8} />
         </>}
         {(kind === 'dosa' || kind === 'idli' || kind === 'thali') && <>
           <Ellipse cx={24} cy={34} rx={18} ry={7} fill="#E7D8BE" stroke="#B97935" />

@@ -29,6 +29,7 @@ export interface Food {
   sourceName?: string; sourceUrl?: string; completeness?: number; missingNutrients?: string[];
   nutritionWarnings?: string[]; transcript?: string; needsPackWeight?: boolean;
   scanFoodType?: ScannerEstimate['food_type'];
+  scanInputKind?: 'text';
   scanSourceBadges?: ScanSourceBadge[];
   scanSourceConfidence?: 'high' | 'medium' | 'low';
   ingredients?: IngredientEstimate[];

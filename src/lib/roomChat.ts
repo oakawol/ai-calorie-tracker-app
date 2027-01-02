@@ -2239,45 +2239,42 @@ export function primeRoomMediaCache(roomId: string, messages: RoomMessage[], opt
     // Saved window files touch first. Missing window files then
     // download with a fresh stamp. The newest window wins the
     // prune as one set and no member downloads again next prime.
-    for (const pass of ['saved', 'missing'] as const) {
-      for (const message of window) {
-        const kind = chatMediaCacheKind(message.kind);
-        if (!kind) continue;
-        const mediaCacheId = kind === 'photo' ? roomImageDisplayCacheId(message) : message.id;
-        const saved = phase === 'thumb'
-          ? cachedChatMediaThumbUriSync(roomId, message.id, kind, accountId)
-          : cachedChatMediaUriSync(roomId, mediaCacheId, kind, accountId);
-        if (pass === 'saved' && !saved) continue;
-        if (pass === 'missing' && saved) continue;
-        if (saved) {
-          const accessAt = cachedChatMediaLastAccessSync(
-            roomId,
-            phase === 'thumb' ? message.id : mediaCacheId,
-            kind,
-            phase === 'thumb',
-            accountId,
-          );
-          if (accessAt && Date.now() - accessAt < 60000) continue;
-        }
-        if (phase === 'media' && !saved) {
-          const bytes = kind === 'photo'
-            ? roomImageUsesSafePreview(message)
-              ? message.previewBytes || message.originalBytes || message.bytes || 0
-              : message.originalBytes || message.bytes || 0
-            : message.previewBytes || message.originalBytes || message.bytes || 0;
-          // Unknown size is not zero size. Skip auto prime and tap loads it.
-          if (!bytes || bytes > AUTO_MEDIA_PRIME_MAX_BYTES) continue;
-        }
-        const key = `${accountId}:${roomId}:${message.id}:${phase}`;
-        if (mediaPrimeKeys.has(key)) continue;
-        mediaPrimeKeys.add(key);
-        mediaPrimeQueue.push({ accountId, roomId, message, phase });
-        while (mediaPrimeQueue.length > 80) {
-          const dropped = mediaPrimeQueue.shift()!;
-          mediaPrimeKeys.delete(`${dropped.accountId}:${dropped.roomId}:${dropped.message.id}:${dropped.phase}`);
-        }
+    const missing: RoomMessage[] = [];
+    const queue = (message: RoomMessage) => {
+      const key = `${accountId}:${roomId}:${message.id}:${phase}`;
+      if (mediaPrimeKeys.has(key)) return;
+      mediaPrimeKeys.add(key);
+      mediaPrimeQueue.push({ accountId, roomId, message, phase });
+      while (mediaPrimeQueue.length > 80) {
+        const dropped = mediaPrimeQueue.shift()!;
+        mediaPrimeKeys.delete(`${dropped.accountId}:${dropped.roomId}:${dropped.message.id}:${dropped.phase}`);
       }
+    };
+    // Snapshot each cache entry once per phase. The original two ordered
+    // passes repeated the same lookup, including the native file checks.
+    // The delayed full-media phase still takes a fresh snapshot.
+    for (const message of window) {
+      const kind = chatMediaCacheKind(message.kind);
+      if (!kind) continue;
+      const id = phase === 'media' && kind === 'photo' ? roomImageDisplayCacheId(message) : message.id;
+      const saved = phase === 'thumb'
+        ? cachedChatMediaThumbUriSync(roomId, id, kind, accountId)
+        : cachedChatMediaUriSync(roomId, id, kind, accountId);
+      if (saved) {
+        const accessAt = cachedChatMediaLastAccessSync(roomId, id, kind, phase === 'thumb', accountId);
+        if (!accessAt || Date.now() - accessAt >= 60000) queue(message);
+        continue;
+      }
+      if (phase === 'media') {
+        const bytes = kind === 'photo' && !roomImageUsesSafePreview(message)
+          ? message.originalBytes || message.bytes || 0
+          : message.previewBytes || message.originalBytes || message.bytes || 0;
+        // Unknown size is not zero size. Skip auto prime and tap loads it.
+        if (!bytes || bytes > AUTO_MEDIA_PRIME_MAX_BYTES) continue;
+      }
+      missing.push(message);
     }
+    for (const message of missing) queue(message);
     void runRoomMediaPrimeQueue();
   };
   enqueue('thumb');

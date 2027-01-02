@@ -101,6 +101,7 @@ export function savedFoodNeedsUpdate(saved: Food, item: Food): boolean {
   return !sameGeneratedFoodIdentity(saved, item)
     || saved.source !== item.source
     || saved.scanFoodType !== item.scanFoodType
+    || saved.scanInputKind !== item.scanInputKind
     || saved.scanSourceConfidence !== item.scanSourceConfidence
     || saved.completeness !== item.completeness
     || (saved.transcript ?? '') !== (item.transcript ?? '')
@@ -183,7 +184,7 @@ function entryKey(entry: FoodHistoryEntry): string {
 }
 function snapshot(food: Food, key: string): Food {
   return { id: key, foodId: food.foodId, name: food.name.trim(), brand: food.brand, serving: food.serving,
-    source: food.source, image: food.image, photoId: food.photoId, waterMl: food.waterMl, favorite: food.favorite, generatedSpriteKey: food.generatedSpriteKey, generatedImagePending: food.generatedImagePending, category: food.category, barcode: food.barcode, quantity: food.quantity, servingGrams: food.servingGrams, nutritionPer100g: food.nutritionPer100g ? { ...food.nutritionPer100g } : undefined, fiber: food.fiber, sugar: food.sugar, sodiumMg: food.sodiumMg, saturatedFat: food.saturatedFat, transFat: food.transFat, addedSugar: food.addedSugar, micronutrients: food.micronutrients ? { ...food.micronutrients } : undefined, sourceName: food.sourceName, sourceUrl: food.sourceUrl, completeness: food.completeness, missingNutrients: food.missingNutrients ? [...food.missingNutrients] : undefined, nutritionWarnings: food.nutritionWarnings ? [...food.nutritionWarnings] : undefined, transcript: food.transcript, needsPackWeight: food.needsPackWeight, scanFoodType: food.scanFoodType, scanSourceBadges: food.scanSourceBadges ? [...food.scanSourceBadges] : undefined, scanSourceConfidence: food.scanSourceConfidence, ingredients: food.ingredients ? food.ingredients.map(item => ({ ...item })) : undefined, ingredientsText: food.ingredientsText, packSizesG: food.packSizesG ? [...food.packSizesG] : undefined, macros: { ...food.macros } };
+    source: food.source, image: food.image, photoId: food.photoId, waterMl: food.waterMl, favorite: food.favorite, generatedSpriteKey: food.generatedSpriteKey, generatedImagePending: food.generatedImagePending, category: food.category, barcode: food.barcode, quantity: food.quantity, servingGrams: food.servingGrams, nutritionPer100g: food.nutritionPer100g ? { ...food.nutritionPer100g } : undefined, fiber: food.fiber, sugar: food.sugar, sodiumMg: food.sodiumMg, saturatedFat: food.saturatedFat, transFat: food.transFat, addedSugar: food.addedSugar, micronutrients: food.micronutrients ? { ...food.micronutrients } : undefined, sourceName: food.sourceName, sourceUrl: food.sourceUrl, completeness: food.completeness, missingNutrients: food.missingNutrients ? [...food.missingNutrients] : undefined, nutritionWarnings: food.nutritionWarnings ? [...food.nutritionWarnings] : undefined, transcript: food.transcript, needsPackWeight: food.needsPackWeight, scanFoodType: food.scanFoodType, scanInputKind: food.scanInputKind, scanSourceBadges: food.scanSourceBadges ? [...food.scanSourceBadges] : undefined, scanSourceConfidence: food.scanSourceConfidence, ingredients: food.ingredients ? food.ingredients.map(item => ({ ...item })) : undefined, ingredientsText: food.ingredientsText, packSizesG: food.packSizesG ? [...food.packSizesG] : undefined, macros: { ...food.macros } };
 }
 function timestamp(value: string): number {
   const time = Date.parse(value);
@@ -422,7 +423,7 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
       category: foods[0]!.category, barcode: foods[0]!.barcode, quantity: foods[0]!.quantity,
       ingredientsText: foods[0]!.ingredientsText, packSizesG: foods[0]!.packSizesG ? [...foods[0]!.packSizesG] : undefined,
       servingGrams: foods[0]!.servingGrams, generatedSpriteKey: foods[0]!.generatedSpriteKey,
-      favorite: foods[0]!.favorite, sourceName: foods[0]!.sourceName, sourceUrl: foods[0]!.sourceUrl, completeness: foods[0]!.completeness, scanFoodType: foods[0]!.scanFoodType,
+      favorite: foods[0]!.favorite, sourceName: foods[0]!.sourceName, sourceUrl: foods[0]!.sourceUrl, completeness: foods[0]!.completeness, scanFoodType: foods[0]!.scanFoodType, scanInputKind: foods[0]!.scanInputKind,
       scanSourceBadges: foods[0]!.scanSourceBadges ? [...foods[0]!.scanSourceBadges] : undefined,
       scanSourceConfidence: foods[0]!.scanSourceConfidence,
       nutritionWarnings: foods[0]!.nutritionWarnings ? [...foods[0]!.nutritionWarnings] : undefined,

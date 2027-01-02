@@ -1,7 +1,7 @@
 import { useStableAnimatedValue } from '../useStableAnimatedValue';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Linking from 'expo-linking';
@@ -22,7 +22,6 @@ import Timer from 'lucide-react-native/icons/timer';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import UtensilsCrossed from 'lucide-react-native/icons/utensils-crossed';
 import X from 'lucide-react-native/icons/x';
-import Zap from 'lucide-react-native/icons/zap';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FoodCamera from '../FoodCamera';
 import { FoodLibrary } from '../FoodLibrary';
@@ -42,7 +41,8 @@ import { chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { combineFoods, createSavedFoodLookup, foodHistoryKey, savedFoodNeedsUpdate } from '../../shared/foodHistory';
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { foodFromScannerEstimate } from '../../shared/scannerFood';
-import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
+import { preferLocalFoodSprite } from '../../shared/foodSpritePolicy';
+import { quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
 import { changedExtraExceedsParent, estimateCapsForGrams, fiberExceedsCarbs, mealForNow, physicalNutritionError, resolveFiberGoalG, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { identifyMealPhoto, pollMealPhotoRefinement, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
@@ -860,6 +860,7 @@ export default function LogScreen() {
   const [missingBarcode, setMissingBarcode] = useState('');
   const [labelScan, setLabelScan] = useState(false);
   const [packWeightChecked, setPackWeightChecked] = useState(true);
+  const [showPreviewDetails, setShowPreviewDetails] = useState(false);
   const fastTarget = n.appSettings.fastingTargetHours ?? 14;
   const [editingLog, setEditingLog] = useState<{ id: string; meal: MealType; date: string } | null>(null);
   const [scanTarget, setScanTarget] = useState<{ foodId: string; date: string; meal: MealType } | null>(null);
@@ -1047,7 +1048,12 @@ export default function LogScreen() {
     [food],
   );
   const knownBaseGrams = baseQuantity.grams;
-  const multiplier = food ? quantityMultiplier(unit, qty, baseQuantity) : 1;
+  const validGramQuantity = Number.isFinite(qty) && qty > 0 && qty <= 5000 && qtyText.trim() !== ''
+    && Math.abs(parseDecimalInput(qtyText) - qty) <= 0.000051;
+  // Without a known gram basis, the entered weight identifies the original
+  // estimated portion; do not multiply serving calories by a gram count.
+  const previewBaseGrams = knownBaseGrams ?? (validGramQuantity ? qty : null);
+  const multiplier = food && knownBaseGrams ? quantityMultiplier('gram', qty, baseQuantity) : 1;
   const effectiveCookingStyle: CookingStyle = isPackagedFood(food) ? 'normal' : cookingStyle;
   const scaled = food ? applyCookingStyle(scaleMacros(baseMacros, Math.max(0.000001, multiplier)), effectiveCookingStyle, Math.max(0.000001, multiplier)) : null;
   const previewFingerprint = useMemo(
@@ -1186,16 +1192,11 @@ export default function LogScreen() {
     const itemBaseQuantity = quantityBase(item);
     const preserveMultiplier = preserve && Number.isFinite(preserve.multiplier) && preserve.multiplier > 0
       ? preserve.multiplier : 1;
-    const preserveUnit: Unit | null = preserve
-      ? preserve.unit === 'gram' && itemBaseQuantity.grams ? 'gram'
-        : preserve.unit === 'piece' && itemBaseQuantity.pieces ? 'piece'
-          : preserve.unit === 'plate' ? 'plate' : null
-      : null;
-    const nextUnit = preserveUnit ?? (itemBaseQuantity.grams ? 'gram' : 'plate');
-    setUnit(nextUnit);
-    const nextQty = quantityForMultiplier(nextUnit, preserveMultiplier, itemBaseQuantity);
+    setUnit('gram');
+    const nextQty = itemBaseQuantity.grams ? quantityForMultiplier('gram', preserveMultiplier, itemBaseQuantity) : 0;
     setQty(nextQty);
-    setQtyText(String(Math.round(nextQty * 10000) / 10000));
+    setQtyText(nextQty ? String(Math.round(nextQty * 10000) / 10000) : '');
+    setShowPreviewDetails(false);
     setSaturatedTyped(Boolean(preserve?.saturatedTyped));
     const nextStyle: CookingStyle = preserve && !isPackagedFood(item) ? preserve.cookingStyle : 'normal';
     setCookingStyle(nextStyle);
@@ -1203,7 +1204,9 @@ export default function LogScreen() {
     if (originalRoutine) favoriteRoutineRef.current = originalRoutine;
     else if (!keepEditing) favoriteRoutineRef.current = null;
     setFavorite(preserve ? preserve.favorite : keepEditing ? favorite : Boolean(item.favorite || originalRoutine));
-    setPackWeightChecked(!item.needsPackWeight);
+    // Logging a portion with a reliable nutrition basis does not require
+    // proving the total retail pack weight.
+    setPackWeightChecked(true);
     setCorrection('');
     setEditTranscript(item.transcript ?? '');
     const missing = canonicalMissingNutrients(item.missingNutrients);
@@ -1224,13 +1227,13 @@ export default function LogScreen() {
       addedSugar: knownExtra(item.addedSugar, item.micronutrients?.added_sugar_g, 'added sugar'),
     };
     setBaseExtras(extras);
-    syncInputs(item.macros, preserveMultiplier, nextStyle, extras, isPackagedFood(item));
+    syncInputs(item.macros, itemBaseQuantity.grams ? preserveMultiplier : 1, nextStyle, extras, isPackagedFood(item));
   };
   const changeQty = (next: number) => {
     if (!Number.isFinite(next) || next <= 0) return;
     setQty(next);
     setQtyText(String(Math.round(next * 10000) / 10000));
-    if (food) syncInputs(baseMacros, quantityMultiplier(unit, next, baseQuantity), effectiveCookingStyle);
+    if (food) syncInputs(baseMacros, knownBaseGrams ? quantityMultiplier('gram', next, baseQuantity) : 1, effectiveCookingStyle);
   };
   // Typed quantity uses the same preview box. Small amounts and a
   // half piece are exact. An invalid or huge typed amount is
@@ -1245,27 +1248,17 @@ export default function LogScreen() {
       return;
     }
     setQty(value);
-    if (food) syncInputs(baseMacros, quantityMultiplier(unit, value, baseQuantity), effectiveCookingStyle);
+    if (food) syncInputs(baseMacros, knownBaseGrams ? quantityMultiplier('gram', value, baseQuantity) : 1, effectiveCookingStyle);
   };
   const finishQtyText = () => {
     const value = parseDecimalInput(qtyText);
     const cap = unit === 'gram' ? 5000 : unit === 'piece' ? 200 : 20;
     if (!qtyText.trim() || !Number.isFinite(value) || value <= 0 || value > cap) {
-      setQtyText(String(Math.round(qty * 10000) / 10000));
+      setQtyText(qty > 0 ? String(Math.round(qty * 10000) / 10000) : '');
       setMessage('Enter a valid quantity above zero. The old quantity stays.', 'error');
       return;
     }
     setQtyText(String(Math.round(value * 10000) / 10000));
-  };
-  const changeUnit = (next: Unit) => {
-    if (!food || next === unit) return;
-    if (next === 'gram' && !knownBaseGrams) return;
-    if (next === 'piece' && !baseQuantity.pieces) return;
-    const nextQty = quantityForMultiplier(next, multiplier, baseQuantity);
-    setUnit(next);
-    setQty(nextQty);
-    setQtyText(String(Math.round(nextQty * 10000) / 10000));
-    syncInputs(baseMacros, quantityMultiplier(next, nextQty, baseQuantity), effectiveCookingStyle);
   };
   const changeStyle = (next: CookingStyle) => {
     setCookingStyle(next);
@@ -1324,7 +1317,7 @@ export default function LogScreen() {
   };
   const attachGeneratedFoodImage = n.attachGeneratedFoodImage;
   const queueGeneratedFoodImage = React.useCallback((item: Food, addPromise: Promise<FoodLog>) => {
-    if (item.source !== 'ai_scan' || item.image || item.photoId || item.generatedSpriteKey || item.barcode) return;
+    if (item.source !== 'ai_scan' || item.image || item.photoId || item.generatedSpriteKey || preferLocalFoodSprite(item)) return;
     const jobOwner = accountOwnerRef.current;
     void addPromise.then(async log => {
       if (accountOwnerRef.current !== jobOwner) return;
@@ -1348,9 +1341,13 @@ export default function LogScreen() {
       if (Date.parse(log.createdAt) >= foodImageRetryStartedAt.current) continue;
       if (foodImageRetryIds.current.has(log.id)) continue;
       foodImageRetryIds.current.add(log.id);
+      if (preferLocalFoodSprite(log)) {
+        void attachGeneratedFoodImage(log.id, null).catch(() => undefined);
+        continue;
+      }
       queueGeneratedFoodImage(log, Promise.resolve(log));
     }
-  }, [n.logs, queueGeneratedFoodImage]);
+  }, [n.logs, queueGeneratedFoodImage, attachGeneratedFoodImage]);
   const correctedBarcodeFood = (): Food | null => {
     if (!food?.barcode || !editName.trim()) return null;
     const unchanged = editName.trim() === food.name
@@ -1448,8 +1445,8 @@ export default function LogScreen() {
       return Number.isFinite(value) && value >= 0;
     });
   const extraCapsError = (): string | null => {
-    const finalGrams = baseQuantity.grams
-      ? cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.000001, multiplier))
+    const finalGrams = previewBaseGrams
+      ? cookingStyleServingGrams(previewBaseGrams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.000001, multiplier))
       : null;
     // The old 3000 g cap stays for unknown weight and only grows
     // with a known serving weight, so fiber or sugar in an honest
@@ -1524,7 +1521,7 @@ export default function LogScreen() {
     }, { saturatedFatToleranceG: 0.2 });
   };
   const finalFood = (): Food | null => {
-    if (!food || !scaled || !editName.trim()) return null;
+    if (!food || !scaled || !editName.trim() || !validGramQuantity || !previewBaseGrams) return null;
     const qtyText = String(Math.round(qty * 10000) / 10000);
     const unitText = unit === 'gram' ? qtyText + ' gram' : unit === 'piece' ? qtyText + (qty === 1 ? ' piece' : ' pieces') : qtyText + ' ' + baseQuantity.plateLabel.toLowerCase() + (qty === 1 ? '' : 's');
     const corrected = correctedBarcodeFood();
@@ -1541,7 +1538,7 @@ export default function LogScreen() {
       .map(([key, value]) => [key, exactUntouched ? value : Math.round(value * multiplier * 1000) / 1000]));
     if (fiber !== undefined) micronutrients.fiber_g = fiber;
     if (sugar !== undefined) micronutrients.sugar_g = sugar;
-    const baseGrams = baseQuantity.grams;
+    const baseGrams = previewBaseGrams;
     const finalGrams = baseGrams
       ? exactUntouched && food.servingGrams !== undefined
         ? food.servingGrams
@@ -1609,9 +1606,9 @@ export default function LogScreen() {
     return {
       ...food,
       nutritionPer100g: per100,
-      ...(packWeightChecked ? { needsPackWeight: undefined, nutritionWarnings } : {}),
+      ...(packWeightChecked ? { needsPackWeight: undefined, nutritionWarnings, ...(food.needsPackWeight && !food.scanSourceBadges?.includes('back_label') ? { sourceName: 'AI estimate' } : {}) } : {}),
       name: editName.trim(),
-      serving: multiplier === 1
+      serving: !knownBaseGrams ? `${Math.round(qty * 10000) / 10000} g` : multiplier === 1
         ? food.serving
         : Math.round(multiplier * 10000) / 10000 + ' × ' + food.serving.replace(/^\s*[\d.]+\s*×\s*/, '').replace(/\s*\([^)]*\)\s*$/, '') + ' (' + unitText + ')',
       ...(baseGrams ? { servingGrams: finalGrams } : { servingGrams: undefined }),
@@ -1702,6 +1699,7 @@ export default function LogScreen() {
     readingLabel?: boolean;
     packet?: boolean;
     dataUri?: string;
+    kind?: 'photo' | 'voice' | 'text';
   }): Food => foodFromScannerEstimate(estimate, options);
 
   const correctedFoodFromEstimate = (snapshot: Food, estimate: ScannerEstimate): Food => {
@@ -1811,9 +1809,7 @@ export default function LogScreen() {
     }
   };
 
-  const analyzePacketPhotos = () => {
-    const front = packetPhotos.front;
-    const back = packetPhotos.back;
+  const analyzePacketPhotos = (front = packetPhotos.front, back = packetPhotos.back) => {
     if (!front || !back) return;
     void hapticStrongSelection();
     const hint = aiHint;
@@ -1852,9 +1848,7 @@ export default function LogScreen() {
         setPendingPhoto(front); pendingPhotoOwnerRef.current = item.id;
         setPacketPhotos({ front, back }); packetPhotosOwnerRef.current = item.id;
         openPreview(item, editingLogAtStart, true, target);
-        setMessage(estimate.needs_pack_weight
-          ? 'Pack weight or exact nutrition is still not readable. Replace the back label with a clearer photo or check the printed numbers before saving.'
-          : '', 'info');
+        setMessage('', 'info');
       },
       onError: error => {
         if (accountOwnerRef.current !== jobOwner || previewSessionRef.current !== sessionAtStart) return;
@@ -1994,23 +1988,18 @@ export default function LogScreen() {
           dataUri,
         });
         setPendingPhoto({ base64, dataUri }); pendingPhotoOwnerRef.current = item.id;
-        if (item.scanFoodType !== 'mixed' && (estimate.needs_pack_weight || estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')) && !readingLabel) {
+        const isBackLabel = readingLabel || item.scanFoodType === 'back_label' || item.scanSourceBadges?.includes('back_label');
+        if (isBackLabel) {
+          setPacketPhotos({ back: { base64, dataUri } }); packetPhotosOwnerRef.current = item.id;
+        } else if (item.scanFoodType !== 'mixed' && (estimate.needs_pack_weight || estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts'))) {
           setPacketPhotos({ front: { base64, dataUri } }); packetPhotosOwnerRef.current = item.id;
         } else {
           setPacketPhotos({}); packetPhotosOwnerRef.current = null;
         }
         openPreview(item, undefined, false, target);
-        if (!readingLabel) startScannerRefinement(estimate, item, target, { base64, dataUri }, jobOwner);
+        if (!isBackLabel) startScannerRefinement(estimate, item, target, { base64, dataUri }, jobOwner);
         setLabelScan(false);
-        setMessage(readingLabel
-          ? 'AI read the packet label · ' + estimate.confidence + ' confidence. Check every number against the packet, then save.' + (barcodeCode ? ' This barcode will be remembered on this phone.' : '')
-          : estimate.needs_pack_weight
-            ? item.scanFoodType === 'mixed'
-              ? 'Exact pack part could not be matched safely. Your mixed meal is preserved. Check the pack weight and label numbers for the packet part before saving.'
-              : 'Exact pack could not be matched safely. Scan the back label or check the pack weight and label numbers before saving.'
-            : estimate.source_name && estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')
-              ? (item.scanFoodType === 'mixed' ? 'Exact packet part matched from ' : 'Exact pack matched from ') + estimate.source_name + ' · ' + (estimate.source_confidence || estimate.confidence) + ' confidence. Check quantity before saving.'
-              : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.', 'info');
+        setMessage('', 'info');
       },
       onError: error => { if (accountOwnerRef.current === jobOwner) setMessage(error.message); },
       onCancel: () => { if (accountOwnerRef.current === jobOwner) setMessage('AI photo check cancelled.', 'info'); },
@@ -2119,6 +2108,7 @@ export default function LogScreen() {
       }}
       onManual={() => setMode('QuickAdd')}
       onPackagedSearch={(searchText, onFound, isCurrent) => {
+        Keyboard.dismiss();
         setMessage('');
         const jobOwner = accountOwnerKey;
         aiProcessing.startAiJob({
@@ -2136,6 +2126,9 @@ export default function LogScreen() {
         });
       }}
       onAiLog={mealText => {
+        // The diary deliberately persists taps while typing. Blur the search
+        // field before presenting the foreground AI processing sheet.
+        Keyboard.dismiss();
         setMessage('');
         const jobOwner = accountOwnerKey;
         const target = captureScanTarget();
@@ -2152,8 +2145,8 @@ export default function LogScreen() {
           ],
           readyLabel: 'Meal macros are ready',
           resultRoute: '/log',
-          task: signal => estimateVoiceMeal({ text: mealText }, signal),
-          onResult: estimate => { if (accountOwnerRef.current === jobOwner) openPreview(foodFromEstimate(estimate, {}), undefined, false, target); },
+          task: signal => estimateVoiceMeal({ text: mealText, typedMeal: true }, signal),
+          onResult: estimate => { if (accountOwnerRef.current === jobOwner) openPreview(foodFromEstimate(estimate, { kind: 'text' }), undefined, false, target); },
           onError: error => { if (accountOwnerRef.current === jobOwner) setMessage(error.message); },
           onCancel: () => { if (accountOwnerRef.current === jobOwner) setMessage('AI meal check cancelled.', 'info'); },
         });
@@ -2196,7 +2189,7 @@ export default function LogScreen() {
       onPreview={openPreview}
       onAdd={(foodToAdd, mealAtTap) => {
         setMessage('');
-        const item = { ...foodToAdd, generatedImagePending: foodToAdd.source === 'ai_scan' && !foodToAdd.image && !foodToAdd.photoId && !foodToAdd.generatedSpriteKey && !foodToAdd.barcode };
+        const item = { ...foodToAdd, generatedImagePending: foodToAdd.source === 'ai_scan' && !foodToAdd.image && !foodToAdd.photoId && !foodToAdd.generatedSpriteKey && !preferLocalFoodSprite(foodToAdd) };
         const addPromise = n.addFood(item, mealAtTap, n.selectedDate);
         queueGeneratedFoodImage(item, addPromise);
         void addPromise
@@ -2491,7 +2484,7 @@ export default function LogScreen() {
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text numberOfLines={2} style={s.label}>{entry.name}</Text>
             <Text numberOfLines={2} style={s.sub}>{entry.serving} · P {formatMacroGrams(entry.macros.protein)} · C {formatMacroGrams(entry.macros.carbs)} · F {formatMacroGrams(entry.macros.fat)}</Text>
-            {!!entry.generatedImagePending && !entry.generatedSpriteKey && <Text numberOfLines={1} style={{ color: C.muted, fontSize: 11, fontWeight: '600' }}>Creating food image…</Text>}
+            {!!entry.generatedImagePending && !preferLocalFoodSprite(entry) && !entry.generatedSpriteKey && <Text numberOfLines={1} style={{ color: C.muted, fontSize: 11, fontWeight: '600' }}>Creating food image…</Text>}
           </View>
           <View style={{ minWidth: 76, flexShrink: 0, alignItems: 'flex-end', gap: 2 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -2571,9 +2564,6 @@ export default function LogScreen() {
     : unit === 'piece'
       ? { min: 0.5, max: Math.max(20, (baseQuantity.pieces ?? 8) * 3), step: 0.5 }
       : { min: 0.1, max: Math.max(4, baseQuantity.plates * 2), step: 0.1 };
-  const approxBaseGrams = approxQuantityGrams(multiplier, baseQuantity);
-  const approxGrams = approxBaseGrams === null ? null
-    : cookingStyleServingGrams(approxBaseGrams, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.000001, multiplier));
   const lockedScanTarget = food && scanTarget?.foodId === food.id ? scanTarget : null;
   const confirmMeal = lockedScanTarget?.meal ?? meal;
   const confirmDate = lockedScanTarget?.date ?? n.selectedDate;
@@ -2606,10 +2596,10 @@ export default function LogScreen() {
         <= (baseExtras.sugar === undefined ? scaled.carbs : baseExtras.sugar * multiplier) + 0.2)
     ? Math.round(baseExtras.addedSugar * multiplier * 1000) / 1000
     : undefined;
-  const displayMissingNutrients = food
+  const displayMissingNutrients = showPreviewDetails && food?.scanInputKind !== 'text' && food
     ? missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar, previewSaturatedFat, baseExtras.sodiumMg, previewTransFat, previewAddedSugar)
     : undefined;
-  const displayPer100 = food && scaled
+  const displayPer100 = showPreviewDetails && food?.scanInputKind !== 'text' && food && scaled
     ? baseQuantity.grams
       ? recalculatedPer100g(scaled, {
         fiber: baseExtras.fiber === undefined ? undefined : Math.round(baseExtras.fiber * multiplier * 10) / 10,
@@ -2630,7 +2620,13 @@ export default function LogScreen() {
 
 
   const packetPhotoCount = Number(Boolean(packetPhotos.front)) + Number(Boolean(packetPhotos.back));
-  const showPacketPhotos = Boolean(food && food.scanFoodType !== 'mixed' && (packetPhotoCount > 0 || food.needsPackWeight || food.scanSourceBadges?.some(badge => badge === 'back_label' || badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')));
+  const typedPreview = food?.scanInputKind === 'text';
+  // Keep originally available fields mounted while the user edits/clears a
+  // value, but don't render a wall of unavailable nutrient placeholders.
+  const typedKnownExtras = { fiber: food?.fiber, sugar: food?.sugar,
+    sodium: food?.sodiumMg, saturated: food?.saturatedFat,
+    trans: food?.transFat, added: food?.addedSugar };
+  const showPacketPhotos = Boolean(showPreviewDetails && !typedPreview && food?.needsPackWeight && food.scanFoodType !== 'mixed' && !knownBaseGrams && !food.scanSourceBadges?.includes('back_label'));
   const packetSourceBadges = food?.scanSourceBadges ?? [];
   const packetPhotoSection = showPacketPhotos && food ? <View style={{ gap: 12 }}>
     <View style={s.row}>
@@ -2682,7 +2678,7 @@ export default function LogScreen() {
         <Text style={{ color: C.green, fontSize: 16, fontWeight: '900' }}>Both photos go together</Text>
         <Text style={{ color: C.text, fontSize: 12.5, fontWeight: '700' }}>One AI request · More context</Text>
       </View>
-      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Analyze both photos" onPress={analyzePacketPhotos}
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Analyze both photos" onPress={() => analyzePacketPhotos()}
         style={({ pressed }) => ({
           minHeight: 54,
           borderRadius: 16,
@@ -2696,26 +2692,7 @@ export default function LogScreen() {
       </FeedbackPressable>
     </>}
   </View> : null;
-  const packetSecondaryButton = (title: string, onPress: () => void, disabled = false) => <FeedbackPressable
-    accessibilityRole="button"
-    accessibilityLabel={title}
-    accessibilityState={{ disabled }}
-    disabled={disabled}
-    onPress={() => { void hapticStrongSelection(); onPress(); }}
-    style={({ pressed }) => ({
-      minHeight: 50,
-      borderRadius: 14,
-      backgroundColor: C.cardInner,
-      borderWidth: 1,
-      borderColor: C.line,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-      opacity: disabled ? 0.55 : pressed ? 0.82 : 1,
-    })}>
-    <Text style={{ color: disabled ? C.muted : C.text, fontSize: 14, fontWeight: '800', textAlign: 'center' }}>{title}</Text>
-  </FeedbackPressable>;
+
 
   return <>
     <Page scrollRef={nutritionScrollRef} refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} keyboardShouldPersistTaps="handled">
@@ -2748,9 +2725,9 @@ export default function LogScreen() {
             pendingPhotoOwnerRef.current = food?.id ?? null;
           }
           setPacketPhotoTarget(null);
-          setMessage(target === 'back'
-            ? 'Back label added. Analyze both photos when ready.'
-            : 'Front photo added. Analyze both photos when ready.', 'success');
+          const next = { ...packetPhotos, [target]: { base64, dataUri } };
+          if (next.front && next.back) analyzePacketPhotos(next.front, next.back);
+          else analyzePhoto(base64, dataUri);
           return;
         }
         analyzePhoto(base64, dataUri);
@@ -2769,9 +2746,9 @@ export default function LogScreen() {
             {!!food && <View style={{ flexDirection: 'row', gap: 11, alignItems: 'flex-start' }}>
               <PrivateMealPhoto food={food} size={tiny ? 50 : 56} />
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <Text maxFontSizeMultiplier={1.18} style={[s.title, { fontSize: tiny ? 19 : 21, lineHeight: tiny ? 26 : 28, letterSpacing: -0.25 }]}>{editName || food.name}</Text>
-                {!!food.brand && <Text style={s.sub}>{food.brand}{food.quantity ? (food.scanFoodType === 'mixed' || food.scanFoodType === 'home_meal' ? ' · ' + food.quantity : ' · Pack ' + food.quantity) : ''}</Text>}
-                <Text style={s.sub}>{food.serving}{food.barcode ? ' · Barcode ' + food.barcode : ''}</Text>
+                <TextInput accessibilityLabel="Edit food name" value={editName} onChangeText={setEditName} multiline maxFontSizeMultiplier={1.18}
+                  style={[s.title, { padding: 0, color: C.text, fontSize: tiny ? 19 : 21, lineHeight: tiny ? 26 : 28, letterSpacing: -0.25 }]} />
+                <Text style={s.sub}>{typedPreview ? food.serving + ' · AI estimate' : food.scanSourceBadges?.includes('back_label') && knownBaseGrams ? 'Nutrition label' : food.source === 'ai_scan' ? 'AI estimate' : (food.brand || food.sourceName || '')}</Text>
               </View>
               <FeedbackPressable accessibilityRole="button" accessibilityLabel={favorite ? 'Remove favourite' : 'Save as favourite'} accessibilityState={{ selected: favorite }}
                 onPress={() => { void hapticTabSelect(); setFavorite(v => !v); }}
@@ -2780,7 +2757,7 @@ export default function LogScreen() {
               </FeedbackPressable>
             </View>}
             {packetPhotoSection}
-            {!!food?.ingredients?.length && !!scaled && <IngredientBreakdown
+            {!!food?.ingredients?.length && (!typedPreview || food.ingredients.length > 1) && !!scaled && <IngredientBreakdown
               food={food}
               multiplier={multiplier}
               draft={{
@@ -2792,13 +2769,13 @@ export default function LogScreen() {
                 sugar: baseExtras.sugar === undefined ? undefined : Math.round(baseExtras.sugar * multiplier * 10) / 10,
               }}
             />}
-            <Field label="Food name" value={editName} onChange={setEditName} />
-            {!!editTranscript && <View style={{ gap: 8 }}>
+            {showPreviewDetails && !typedPreview && !!editTranscript && <View style={{ gap: 8 }}>
               <Text style={s.sub}>What AI heard. Fix it if wrong, then check again.</Text>
               <TextInput accessibilityLabel="Voice transcript" multiline maxLength={2000} value={editTranscript} onChangeText={setEditTranscript}
                 style={[s.input, { minHeight: 64, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
               <Button title="Check transcript again" secondary disabled={busy || !editTranscript.trim()} onPress={() => {
                 if (!food) return;
+                Keyboard.dismiss();
                 const snapshot = food;
                 const sessionAtStart = previewSessionRef.current;
                 const editingLogAtStart = editingLog;
@@ -2829,7 +2806,7 @@ export default function LogScreen() {
                 });
               }} />
             </View>}
-            {!!food && (displayPer100 || baseExtras.fiber !== undefined || baseExtras.sugar !== undefined || baseExtras.sodiumMg !== undefined || previewSaturatedFat !== undefined || displayMissingNutrients?.length || food.sourceName) && <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 13, gap: 7 }}>
+            {showPreviewDetails && !typedPreview && !!food && (displayPer100 || baseExtras.fiber !== undefined || baseExtras.sugar !== undefined || baseExtras.sodiumMg !== undefined || previewSaturatedFat !== undefined || displayMissingNutrients?.length || food.sourceName) && <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 13, gap: 7 }}>
               {!!displayPer100 && <Text style={[s.sub, { color: C.text, fontWeight: '700', fontSize: 12.5, lineHeight: 19 }]}>Per 100 g: {displayPer100.calories} kcal · Protein {displayPer100.protein} g · Carbs {displayPer100.carbs} g · Fat {displayPer100.fat} g{displayPer100.fiber !== undefined ? ' · Fiber ' + displayPer100.fiber + ' g' : ''}{displayPer100.sugar !== undefined ? ' · Sugar ' + displayPer100.sugar + ' g' : ''}{displayPer100.sodiumMg !== undefined ? ' · Sodium ' + displayPer100.sodiumMg + ' mg' : ''}{displayPer100.saturatedFat !== undefined ? ' · Saturated fat ' + displayPer100.saturatedFat + ' g' : ''}{displayPer100.transFat !== undefined ? ' · Trans fat ' + displayPer100.transFat + ' g' : ''}{displayPer100.addedSugar !== undefined ? ' · Added sugar ' + displayPer100.addedSugar + ' g' : ''}</Text>}
               {(baseExtras.sodiumMg !== undefined || previewSaturatedFat !== undefined) && <Text style={s.sub}>This quantity:{baseExtras.sodiumMg !== undefined ? ' Sodium ' + Math.round(baseExtras.sodiumMg * multiplier) + ' mg' : ''}{baseExtras.sodiumMg !== undefined && previewSaturatedFat !== undefined ? ' ·' : ''}{previewSaturatedFat !== undefined ? ' Saturated fat ' + previewSaturatedFat + ' g' : ''}</Text>}
               {!!food.sourceName && <Text style={[s.sub, { fontSize: 12 }]}>Source: {food.sourceName}{food.scanSourceConfidence ? ' · ' + food.scanSourceConfidence + ' confidence' : ''}{food.completeness !== undefined ? ' · Label completeness ' + Math.round(food.completeness * 100) + '%' : ''}</Text>}
@@ -2839,74 +2816,50 @@ export default function LogScreen() {
               {!!food.packSizesG?.length && <Text style={[s.sub, { fontSize: 12 }]}>Pack sizes: {food.packSizesG.map(grams => grams >= 1000 ? `${grams / 1000} kg` : `${grams} g`).join(', ')}. Nutrition is per serving, change grams above for your portion.</Text>}
               {!!food.ingredientsText && <Text style={[s.sub, { fontSize: 12 }]}>Ingredients: {food.ingredientsText}</Text>}
             </View>}
-            {!!food?.needsPackWeight && (!packetPhotos.back || food.scanSourceBadges?.includes('back_label')) && <View style={{ backgroundColor: C.cardInner, borderColor: C.coral, borderWidth: 1, borderRadius: 16, padding: 13, gap: 9 }}>
-              <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>Confirm pack weight</Text>
-              <Text style={s.sub}>{food.scanFoodType === 'mixed'
-                ? 'The packet part is not proven yet. Your mixed meal ingredients, serving and totals are preserved. Check the pack weight and edit the numbers below from the printed label.'
-                : food.scanSourceBadges?.includes('back_label')
-                  ? 'The back label still does not prove pack weight or exact nutrition. Replace it with a clearer photo, or check the pack weight and edit the numbers below from the printed label.'
-                  : 'The front photo does not prove pack weight or exact nutrition. Scan the back label for printed numbers, or check the pack weight and edit the numbers below from the label.'}</Text>
-              {food.scanFoodType !== 'mixed' && packetSecondaryButton(packetPhotos.back ? 'Scan back label again' : 'Scan back label', () => openPacketPhotoPicker('back', false))}
-              {food.scanFoodType !== 'mixed' && packetSecondaryButton('Choose back label from gallery', () => openPacketPhotoPicker('back', true))}
-              {packetSecondaryButton(packWeightChecked ? 'Back label checked' : 'I checked the back label', () => setPackWeightChecked(true), packWeightChecked)}
-            </View>}
+            {!typedPreview && !!food?.needsPackWeight && !knownBaseGrams && food.scanFoodType !== 'mixed' && <Button title={food.scanSourceBadges?.includes('back_label') ? 'Retake unreadable label' : 'Read nutrition label'} secondary onPress={() => choosePacketPhotoSource('back')} />}
             <View style={{ gap: 8 }}>
-              <Text style={s.sub}>Quantity</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {([
-                  ...(knownBaseGrams ? [['gram', 'Gram']] as const : []),
-                  ...(baseQuantity.pieces ? [['piece', 'Piece']] as const : []),
-                  ['plate', baseQuantity.plateLabel],
-                ] as const).map(([id, label]) =>
-                  <StampChip key={id} label={label} selected={unit === id} onPress={() => changeUnit(id)} />)}
-              </View>
+              <Text style={s.sub}>Quantity (g)</Text>
               <View style={s.row}>
-                <FeedbackPressable accessibilityRole="button" accessibilityLabel="Decrease quantity"
+                <FeedbackPressable accessibilityRole="button" accessibilityLabel="Decrease quantity" disabled={!knownBaseGrams}
                   onPress={() => changeQty(Math.min(qty, Math.max(Math.min(sliderRange.min, qty), Math.round((qty - sliderRange.step) * 100) / 100)))}
                   style={{ width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
                   <Minus color={C.text} size={18} />
                 </FeedbackPressable>
                 <View style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 1 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                    <TextInput accessibilityLabel="Type quantity" keyboardType="decimal-pad" selectTextOnFocus value={qtyText} onChangeText={editQtyText} onBlur={finishQtyText} onEndEditing={finishQtyText} style={{ minWidth: 72, textAlign: 'center', color: C.text, fontSize: 24, lineHeight: 30, fontWeight: '900', includeFontPadding: true, paddingVertical: 0 }} />
-                    <Text style={{ color: C.muted, fontSize: 13, fontWeight: '700' }}>{unit === 'gram' ? 'gram' : unit === 'piece' ? (qty === 1 ? 'piece' : 'pieces') : baseQuantity.plateLabel.toLowerCase() + (qty === 1 ? '' : 's')}</Text>
+                    <TextInput accessibilityLabel="Type quantity" keyboardType="decimal-pad" selectTextOnFocus value={qtyText} placeholder="Enter grams" placeholderTextColor={C.muted} onChangeText={editQtyText} onBlur={finishQtyText} onEndEditing={finishQtyText} style={{ minWidth: 72, textAlign: 'center', color: C.text, fontSize: 24, lineHeight: 30, fontWeight: '900', includeFontPadding: true, paddingVertical: 0 }} />
+                    <Text style={{ color: C.muted, fontSize: 13, fontWeight: '700' }}>g</Text>
                   </View>
-                  <Text style={[s.sub, { fontSize: 12 }]}>
-                    {unit === 'gram'
-                      ? `${Math.round(multiplier * 100) / 100} ${baseQuantity.plateLabel.toLowerCase()}${multiplier === 1 ? '' : 's'}${effectiveCookingStyle !== 'normal' && approxGrams ? ` · ${approxGrams} g with cooking style` : ''}`
-                      : approxGrams
-                        ? `approx ${approxGrams} g${effectiveCookingStyle !== 'normal' ? ' with cooking style' : ''}`
-                        : 'Approx gram weight unknown'}
-                  </Text>
+                  {!knownBaseGrams && <Text style={[s.sub, { fontSize: 12 }]}>Enter the weight of this portion.</Text>}
                 </View>
-                <FeedbackPressable accessibilityRole="button" accessibilityLabel="Increase quantity"
+                <FeedbackPressable accessibilityRole="button" accessibilityLabel="Increase quantity" disabled={!knownBaseGrams}
                   onPress={() => changeQty(Math.max(qty, Math.min(Math.max(sliderRange.max, qty), Math.round((qty + sliderRange.step) * 100) / 100)))}
                   style={{ width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
                   <Plus color={C.text} size={18} />
                 </FeedbackPressable>
               </View>
-              <QuantitySlider value={qty} min={sliderRange.min} max={sliderRange.max} step={sliderRange.step} onChange={changeQty} />
+              {!!knownBaseGrams && <QuantitySlider value={qty} min={sliderRange.min} max={sliderRange.max} step={sliderRange.step} onChange={changeQty} />}
             </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-              {(['calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium', 'saturated', 'trans', 'added'] as const).map((key, i) => <View key={key} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, gap: 6 }}>
+              {(['calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium', 'saturated', 'trans', 'added'] as const).map((key, i) => !showPreviewDetails && i >= 4 && !macroInputs[key] && typedKnownExtras[key as keyof typeof typedKnownExtras] === undefined ? null : <View key={key} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, gap: 6 }}>
                 <Text style={[s.sub, { fontSize: 12 }]}>{{ calories: 'Calories (kcal)', protein: 'Protein (g)', carbs: 'Carbs (g)', fat: 'Fat (g)', fiber: 'Fiber (g)', sugar: 'Sugar (g)', sodium: 'Sodium (mg)', saturated: 'Saturated fat (g)', trans: 'Trans fat (g)', added: 'Added sugar (g)' }[key]}</Text>
                 <TextInput accessibilityLabel={'Edit ' + key} keyboardType="decimal-pad" selectTextOnFocus value={macroInputs[key]}
-                  placeholder={key === 'calories' || key === 'protein' || key === 'carbs' || key === 'fat' ? undefined : 'Unknown'}
+                  placeholder={key === 'calories' || key === 'protein' || key === 'carbs' || key === 'fat' ? undefined : showPreviewDetails ? 'Unknown' : '—'}
                   placeholderTextColor={C.muted}
                   onFocus={() => { void hapticStrongSelection(); }}
                   onChangeText={text => key === 'calories' || key === 'protein' || key === 'carbs' || key === 'fat' ? editMacro(key, text) : editExtra(key, text)}
                   style={[s.input, { minWidth: 0, backgroundColor: C.cardInner, color: [C.coral, C.green, C.blue, C.yellow, C.green, C.pink, C.blue, C.yellow, C.coral, C.pink][i], borderColor: C.line, fontSize: 19, fontWeight: '900' }]} />
               </View>)}
             </View>
-            <Text style={[s.sub, { fontSize: 12 }]}>Every shown number is editable. Blank optional numbers stay unknown, not zero. Quantity changes recalculate instantly.</Text>
-            {!isPackagedFood(food) && <View style={{ gap: 8 }}>
+            {showPreviewDetails && !typedPreview && <Text style={[s.sub, { fontSize: 12 }]}>Every shown number is editable. Blank optional numbers stay unknown, not zero. Quantity changes recalculate instantly.</Text>}
+            {showPreviewDetails && !typedPreview && !isPackagedFood(food) && <View style={{ gap: 8 }}>
               <Text style={s.sub}>Cooking oil / ghee</Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {COOKING_STYLE_OPTIONS.map(opt => <StampChip key={opt.id} label={opt.label} selected={cookingStyle === opt.id} onPress={() => changeStyle(opt.id)} />)}
               </View>
             </View>}
-            {isPackagedFood(food) && <Text style={[s.sub, { fontSize: 12 }]}>Packaged label numbers are used as written. Cooking oil or ghee is not added on top.</Text>}
-            <View style={{ gap: 8 }}>
+            {showPreviewDetails && !typedPreview && isPackagedFood(food) && <Text style={[s.sub, { fontSize: 12 }]}>Packaged label numbers are used as written. Cooking oil or ghee is not added on top.</Text>}
+            {showPreviewDetails && !typedPreview && <View style={{ gap: 8 }}>
               <Text style={s.sub}>Tell AI what is wrong</Text>
               <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10, alignItems: compact ? 'stretch' : 'center' }}>
                 <TextInput accessibilityLabel="AI correction" placeholder="Example: only half eaten, no ghee" placeholderTextColor={C.muted}
@@ -2914,6 +2867,7 @@ export default function LogScreen() {
                   style={[s.input, { flex: compact ? undefined : 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
                 <Button style={compact ? { width: '100%' } : undefined} title="AI fix" secondary disabled={busy || !correction.trim()} onPress={() => {
                   if (!food) return;
+                  Keyboard.dismiss();
                   const snapshot = food;
                   const sessionAtStart = previewSessionRef.current;
                   const editingLogAtStart = editingLog;
@@ -2979,14 +2933,15 @@ export default function LogScreen() {
                   });
                 }} />
               </View>
-            </View>
+            </View>}
+            {!typedPreview && <FeedbackPressable accessibilityRole="button" accessibilityLabel={showPreviewDetails ? "Hide details" : "More details"} onPress={() => setShowPreviewDetails(current => !current)}><Text style={[s.sub, { textAlign: "center" }]}>{showPreviewDetails ? "Hide details" : "More details"}</Text></FeedbackPressable>}
             {editingLog
               ? <Text style={s.sub}>Editing {mealLabel(editingLog.meal)} · {editingLog.date === today ? 'Today' : editingLog.date}. Meal and date stay the same.</Text>
               : lockedScanTarget
-                ? <Text style={s.sub}>Adding to {mealLabel(lockedScanTarget.meal)} · {lockedScanTarget.date === today ? 'Today (' + lockedScanTarget.date + ')' : lockedScanTarget.date}. Meal and date are locked from the scan.</Text>
+                ? <Text style={s.sub}>Adding to {mealLabel(lockedScanTarget.meal)} · {lockedScanTarget.date === today ? 'Today (' + lockedScanTarget.date + ')' : lockedScanTarget.date}. {typedPreview ? '' : ' Meal and date are locked from the scan.'}</Text>
                 : mealSelector}
             {!!message && <FeedbackBanner kind={messageKind} message={message} />}
-            <Button title={editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(confirmMeal)} disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => {
+            <Button title={editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(confirmMeal)} disabled={busy || !scaled || !editName.trim() || !validGramQuantity || !previewBaseGrams} onPress={() => {
               const sessionAtTap = previewSessionRef.current;
               const fingerprintAtTap = previewFingerprintRef.current;
               if (addingRef.current && addingSessionRef.current === sessionAtTap) return;
@@ -3068,7 +3023,7 @@ export default function LogScreen() {
               const correctedBarcode = correctedBarcodeFood();
               const foodToAdd = pendingPhoto && pendingPhotoOwnerRef.current === item.id && item.source === 'ai_scan' && !item.photoId
                 ? { ...item, image: pendingPhoto.dataUri, generatedImagePending: false }
-                : { ...item, generatedImagePending: item.source === 'ai_scan' && !item.image && !item.photoId && !item.generatedSpriteKey && !item.barcode };
+                : { ...item, generatedImagePending: item.source === 'ai_scan' && !item.image && !item.photoId && !item.generatedSpriteKey && !preferLocalFoodSprite(item) };
               const refinementRecord = scannerRefinementsRef.current.get(item.id);
               const refinementEdited = refinementRecord
                 ? refinementNutritionEdited(refinementRecord.original, {
@@ -3102,7 +3057,7 @@ export default function LogScreen() {
               void syncFavoriteRoutine(foodToAdd, mealAtTap, favoriteAtTap, originalRoutine)
                 .catch(() => { if (accountOwnerRef.current === ownerAtTap) setMessage(favoriteAtTap ? 'Food added. Favourite save did not finish.' : 'Food added. Favourite removal did not finish.', 'info'); });
             }} />
-            <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => {
+            <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim() || !validGramQuantity || !previewBaseGrams} onPress={() => {
               const sessionAtTap = previewSessionRef.current;
               const fingerprintAtTap = previewFingerprintRef.current;
               void run(async () => {
@@ -3136,11 +3091,7 @@ export default function LogScreen() {
             }} />
             <Button title="Cancel" secondary onPress={() => { closePreview(); setMessage(''); }} />
             {busy && <ActivityIndicator color={C.text} />}
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Zap color={C.yellow} size={14} />
-              <ScanBarcode color={C.muted} size={14} />
-              <Text style={[s.sub, { fontSize: 11 }]}>Photo, voice, search and barcode all land here for one honest check.</Text>
-            </View>
+
           </Card>
         </ScrollView>
       </KeyboardAvoidingView>

@@ -6,7 +6,7 @@ export interface ScannerFoodOptions {
   readingLabel?: boolean;
   packet?: boolean;
   dataUri?: string;
-  kind?: 'photo' | 'voice';
+  kind?: 'photo' | 'voice' | 'text';
 }
 
 /**
@@ -15,6 +15,16 @@ export interface ScannerFoodOptions {
  * totals, and the packet component weight never becomes the meal serving.
  */
 export function foodFromScannerEstimate(estimate: ScannerEstimate, options: ScannerFoodOptions = {}): Food {
+  if (options.kind === 'text') {
+    const { transcript: _transcript, needs_pack_weight: _pack, pack_weight_grams: _weight,
+      printed_per_serve_calories: _printed, label_serving_grams: _labelServing,
+      source_badges: _badges, source_name: _source, source_url: _url, source_confidence: _confidence, ...clean } = estimate;
+    // An older backend can still send a gated packet. Never turn absent
+    // label nutrients into zero; a typed portion remains an estimate.
+    const serving = clean.serving_description === '1 pack' && clean.ingredients?.length === 1
+      ? clean.ingredients[0]!.quantity : clean.serving_description;
+    estimate = { ...clean, serving_description: serving, ingredients: clean.ingredients?.map(item => ({ ...item, source: 'AI estimate' })) };
+  }
   const macros = {
     calories: estimate.estimated_calories,
     protein: estimate.protein_g,
@@ -23,7 +33,10 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
   };
   const isHomeMeal = estimate.food_type === 'home_meal' && !options.packet && !options.readingLabel;
   const isMixed = !options.packet && !options.readingLabel && isMixedPacketEstimate(estimate, 'photo');
-  const needsPackWeight = !isHomeMeal && estimate.needs_pack_weight === true;
+  const actualBackLabel = options.kind !== 'voice' && options.kind !== 'text'
+    && (options.readingLabel || options.packet || estimate.food_type === 'back_label');
+  const readableLabel = Boolean(actualBackLabel && estimate.serving_grams && estimate.serving_grams > 0);
+  const needsPackWeight = !isHomeMeal && estimate.needs_pack_weight === true && !readableLabel;
   const searchedPacket = estimate.source_badges?.some(badge =>
     badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts');
   const wholePackBasis = !isMixed && !isHomeMeal && Boolean(options.packet || searchedPacket || estimate.brand);
@@ -51,7 +64,7 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
   const round1 = (value: number) => Math.round(value * 10) / 10;
   const printedServing = needsPackWeight && !isMixed && !isHomeMeal && Boolean(options.packet || options.readingLabel || estimate.food_type === 'back_label' || estimate.source_badges?.includes('back_label')) && Boolean(estimate.serving_grams && estimate.serving_grams > 0);
   const carriedOptional = isMixed || isHomeMeal || !needsPackWeight || printedServing;
-  const missingNutrients = options.readingLabel || options.packet || needsPackWeight || searchedPacket || isMixed
+  const missingNutrients = options.kind === 'text' || options.readingLabel || options.packet || needsPackWeight || searchedPacket || isMixed
     ? [...new Set([
         ...(estimate.unknown_nutrients ?? []).filter(key => key === 'fiber'
           ? !(carriedOptional && estimate.fiber_g !== undefined)
@@ -70,7 +83,8 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
   if (options.packet) {
     badges.add('front');
     badges.add('back_label');
-  } else if (options.readingLabel) {
+  } else if (actualBackLabel) {
+    badges.delete('front');
     badges.add('back_label');
   } else if (needsPackWeight && !isHomeMeal && options.kind !== 'voice') {
     badges.add('front');
@@ -90,7 +104,7 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
     badges.delete('back_label');
   }
   if (options.readingLabel) badges.delete('front');
-  if (needsPackWeight || missingNutrients.length) badges.add('unknown');
+  if (options.kind !== 'text' && (needsPackWeight || missingNutrients.length)) badges.add('unknown');
   const packQuantity = estimate.pack_weight_grams ? `${estimate.pack_weight_grams} g` : undefined;
   const quantity = isMixed || isHomeMeal
     ? estimate.quantity && estimate.quantity !== packQuantity ? estimate.quantity : undefined
@@ -103,8 +117,9 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
   return {
     id: options.barcodeCode ? 'off-' + options.barcodeCode : 'ai-' + Date.now(),
     name: estimate.food_name,
-    serving: needsPackWeight && !isMixed && !printedServing ? '1 pack' : estimate.serving_description,
+    serving: readableLabel && estimate.serving_description === '1 pack' ? `${estimate.serving_grams} g` : needsPackWeight && !isMixed && !printedServing ? '1 pack' : estimate.serving_description,
     source: options.barcodeCode ? 'barcode' : 'ai_scan',
+    ...(options.kind === 'text' ? { scanInputKind: 'text' as const, sourceName: 'AI estimate' } : {}),
     ...(estimate.food_type ? { scanFoodType: isMixed ? 'mixed' as const : estimate.food_type } : isMixed ? { scanFoodType: 'mixed' as const } : {}),
     ...(options.dataUri ? { image: options.dataUri } : {}),
     ...(estimate.transcript ? { transcript: estimate.transcript } : {}),
@@ -131,7 +146,7 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
       : {}),
     ...(options.packet
       ? { category: 'Packaged food', sourceName: searchedPacket && estimate.source_name ? 'Printed label plus ' + estimate.source_name : 'AI read front and back label' }
-      : options.readingLabel
+      : actualBackLabel
         ? { category: 'Packaged food', sourceName: searchedPacket && estimate.source_name ? 'Printed label plus ' + estimate.source_name : 'AI read your packet label' }
         : isMixed && searchedPacket
           ? { sourceName: estimate.source_name ? 'Exact packet part matched from ' + estimate.source_name : 'Exact packet part search' }

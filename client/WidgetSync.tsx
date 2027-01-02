@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { buildWidgetSnapshot } from '../shared/widgetData';
 import { diaryDateFor } from '../shared/appSettingsLogic';
@@ -10,8 +10,12 @@ import { microSummary, useFoodCatalogueReady } from './MicronutrientsCard';
 export default function WidgetSync() {
   const n = useNutritionPick(['baseGoals', 'goals', 'logs', 'profile', 'ready', 'todayDate', 'appSettings', 'user']);
   const { mode } = useAppTheme();
-  const catalogueReady = useFoodCatalogueReady(n.ready && Boolean(n.profile.onboardingCompleted) && n.logs.length > 0);
   const currentOwner = n.user?.id;
+  const [mealScope, setMealScope] = useState<{ owner?: string; date: string } | null>(null);
+  // Decide from the existing post-paint diary scan, never by scanning the
+  // history on the render path. Yesterday's meals don't need today's fibre catalogue.
+  const catalogueReady = useFoodCatalogueReady(n.ready && Boolean(n.profile.onboardingCompleted)
+    && n.logs.length > 0 && mealScope?.date === n.todayDate && mealScope?.owner === currentOwner);
   const ownerRef = useRef(currentOwner);
   const readyRef = useRef(n.ready);
   ownerRef.current = currentOwner;
@@ -47,6 +51,9 @@ export default function WidgetSync() {
     const entries = prior?.logs === n.logs && prior.date === date && prior.owner === currentOwner
       ? prior.entries
       : n.logs.filter(log => log.date === date);
+    if (!prior || prior.date !== date || prior.owner !== currentOwner || Boolean(prior.entries.length) !== Boolean(entries.length)) {
+      setMealScope(entries.length ? { date, owner: currentOwner } : null);
+    }
     entriesRef.current = { logs: n.logs, date, owner: currentOwner, entries };
     const summary = microSummary(entries);
     const snapshot = buildWidgetSnapshot({

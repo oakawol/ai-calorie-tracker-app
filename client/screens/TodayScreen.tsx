@@ -435,12 +435,18 @@ export default function TodayScreen() {
     ? 'Unknown / 50 g'
     : formatMacroPair(micros.sugarG, 50, Boolean(sugarRow?.known && sugarRow.coveragePct < 100));
   const homeMacros = [
-    ['Protein', total.protein, goal.protein, C.peach, formatMacroPair(total.protein, goal.protein)],
-    ['Fiber', micros.fiberG, fiberGoal, C.green, fiberDisplay],
-    ['Carbs', total.carbs, goal.carbs, C.blue, formatMacroPair(total.carbs, goal.carbs)],
-    ['Fats', total.fat, goal.fat, C.yellow, formatMacroPair(total.fat, goal.fat)],
-    ['Sugar', micros.sugarG, 50, C.pink, sugarDisplay],
-    ['Water', waterTotal, waterGoal, C.blue, (waterFloor ? '≥' : '') + formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit)],
+    [
+      ['Protein', total.protein, goal.protein, C.peach, formatMacroPair(total.protein, goal.protein)],
+      ['Fiber', micros.fiberG, fiberGoal, C.green, fiberDisplay],
+    ],
+    [
+      ['Carbs', total.carbs, goal.carbs, C.blue, formatMacroPair(total.carbs, goal.carbs)],
+      ['Fats', total.fat, goal.fat, C.yellow, formatMacroPair(total.fat, goal.fat)],
+    ],
+    [
+      ['Sugar', micros.sugarG, 50, C.pink, sugarDisplay],
+      ['Water', waterTotal, waterGoal, C.blue, (waterFloor ? '≥' : '') + formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit)],
+    ],
   ] as const;
 
   const go = (path: '/log' | '/profile') => { void hapticTabSelect(); if (path === '/log') n.setSelectedDate(today); router.navigate(path as never); };
@@ -480,12 +486,19 @@ export default function TodayScreen() {
         </View>
         <View style={{ width: '100%', gap: 10, paddingTop: 2 }}>
           <Text accessibilityRole="header" style={[s.label, { fontSize: 16 }]}>Nutrients</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12 }}>
-            {homeMacros.map(([label, value, target, color, display]) => (
-              <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, minHeight: 68, justifyContent: 'center', paddingVertical: 8, gap: 5, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.line }}>
-                <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12, fontWeight: '600' }}>{label}</Text>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color: C.text, fontSize: 15, lineHeight: 20, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{display}</Text>
-                <Progress value={target ? value / target : 0} color={color} />
+          <View>
+            {/* Equal-width rows keep both cells measured at their final width.
+                Let a long value wrap instead of independently shrinking its
+                font on iOS (or clipping it at larger accessibility sizes). */}
+            {homeMacros.map(row => (
+              <View key={row[0][0]} style={{ flexDirection: 'row', gap: 12, alignItems: 'stretch' }}>
+                {row.map(([label, value, target, color, display]) => (
+                  <View key={label} style={{ flex: 1, minWidth: 0, minHeight: 68, justifyContent: 'space-between', paddingVertical: 8, gap: 5, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.line }}>
+                    <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12, fontWeight: '600' }}>{label}</Text>
+                    <Text style={{ color: C.text, fontSize: 15, lineHeight: 20, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{display}</Text>
+                    <Progress value={target ? value / target : 0} color={color} />
+                  </View>
+                ))}
               </View>
             ))}
           </View>

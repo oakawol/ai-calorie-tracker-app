@@ -181,14 +181,14 @@ export function normalizeProduct(value: unknown): Food | null {
   const useServing = Boolean(servingSound && (knownServingGrams || !per100Sound));
   const macros = useServing ? servingSound : per100Sound;
   if (!macros) return null;
-  const basis = useServing ? 'serving' : '100g';
   const droppedOptional = new Set<string>();
   const per100Extra = per100Sound
     ? cleanExtra(per100Sound, extraFor(nutrients, '100g'), 100, droppedOptional)
     : {};
-  const extra = cleanExtra(macros, (() => {
-    const direct = extraFor(nutrients, basis);
-    if (!useServing || !knownServingGrams) return direct;
+  // The default 100 g result already has validated optional nutrients.
+  const extra = !useServing ? per100Extra : cleanExtra(macros, (() => {
+    const direct = extraFor(nutrients, 'serving');
+    if (!knownServingGrams) return direct;
     const scale = knownServingGrams / 100;
     return {
       ...(per100Extra.fiber !== undefined ? { fiber: round1(per100Extra.fiber * scale) } : {}),
@@ -199,7 +199,7 @@ export function normalizeProduct(value: unknown): Food | null {
       ...(per100Extra.sodiumMg !== undefined ? { sodiumMg: Math.round(per100Extra.sodiumMg * scale) } : {}),
       ...direct,
     };
-  })(), useServing ? knownServingGrams : 100, droppedOptional);
+  })(), knownServingGrams, droppedOptional);
   if (droppedOptional.size) {
     warnings.push(`Label data for ${[...droppedOptional].join(', ')} did not fit the label totals, so it is unknown. Check the label.`);
   }

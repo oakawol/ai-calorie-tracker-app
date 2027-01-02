@@ -7,6 +7,7 @@ import { oracleDownloadFoodSpriteDataUri, oracleDownloadPhotoBytes } from '../sr
 import { cachedFoodImageUri, storeFoodImageDataUri } from '../src/lib/foodImageCache';
 import { privatePhotoOwnerSnapshot, subscribePrivatePhotoOwner, cachedPrivatePhotoUriSync, loadCachedPrivatePhotoUri } from '../src/lib/privatePhotoCache';
 import type { Food } from '../shared/types';
+import { preferLocalFoodSprite } from '../shared/foodSpritePolicy';
 
 // Generated food images only. Private meal photos live in the account
 // scoped disk cache, never in this shared memory map, so one account
@@ -27,19 +28,23 @@ function rememberSprite(key: string, uri: string): void {
 const noPhotoOwner = () => null;
 const skipOwnerSubscription = () => () => {};
 
-function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'image' | 'photoId' | 'generatedSpriteKey' | 'generatedImagePending' | 'category' | 'brand' | 'barcode'>; size?: number }) {
+function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'image' | 'photoId' | 'generatedSpriteKey' | 'generatedImagePending' | 'category' | 'brand' | 'barcode' | 'scanFoodType'>; size?: number }) {
   const owner = useSyncExternalStore(
     food.photoId ? subscribePrivatePhotoOwner : skipOwnerSubscription,
     food.photoId ? privatePhotoOwnerSnapshot : noPhotoOwner,
     noPhotoOwner,
   );
-  const remoteKey = food.photoId ? `photo:${owner?.generation ?? 0}:${food.photoId}` : food.generatedSpriteKey ? `sprite:${food.generatedSpriteKey}` : '';
+  const localSprite = preferLocalFoodSprite(food);
+  // An existing real photo always wins, even if an older generated job
+  // finished afterward and persisted its key.
+  const spriteKey = localSprite || food.photoId || food.image ? undefined : food.generatedSpriteKey;
+  const remoteKey = food.photoId ? `photo:${owner?.generation ?? 0}:${food.photoId}` : spriteKey ? `sprite:${spriteKey}` : '';
   // Synchronous disk lookup: a stored meal photo is on screen in the
   // first frame. The keyed state means a recycled row can never flash
   // the previous food photo while the new one loads.
   const syncUri = (): string | null => {
     if (food.photoId) return owner?.account ? cachedPrivatePhotoUriSync(food.photoId, owner.account) : null;
-    if (food.generatedSpriteKey) return spriteCache.get(remoteKey) ?? cachedFoodImageUri(food.generatedSpriteKey);
+    if (spriteKey) return spriteCache.get(remoteKey) ?? cachedFoodImageUri(spriteKey);
     return null;
   };
   const [state, setState] = useState<{ key: string; uri: string | null }>(() => ({ key: remoteKey, uri: syncUri() }));
@@ -57,7 +62,7 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
     }
     const cached = food.photoId
       ? (owner?.account ? cachedPrivatePhotoUriSync(food.photoId, owner.account) : null)
-      : spriteCache.get(remoteKey) ?? cachedFoodImageUri(food.generatedSpriteKey!);
+      : spriteCache.get(remoteKey) ?? cachedFoodImageUri(spriteKey!);
     wasCachedRef.current = Boolean(cached);
     if (cached) {
       // Already showing this exact photo from the sync lookup on
@@ -80,9 +85,9 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
     }
     let load = spriteInflight.get(remoteKey);
     if (!load) {
-      load = oracleDownloadFoodSpriteDataUri(food.generatedSpriteKey!)
+      load = oracleDownloadFoodSpriteDataUri(spriteKey!)
         .then(dataUri => {
-          const stored = storeFoodImageDataUri(food.generatedSpriteKey!, dataUri);
+          const stored = storeFoodImageDataUri(spriteKey!, dataUri);
           rememberSprite(remoteKey, stored);
           return stored;
         }).finally(() => {
@@ -94,10 +99,10 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
       if (active) setState(current => (current.key === remoteKey && current.uri === stored ? current : { key: remoteKey, uri: stored }));
     }).catch(() => { if (active) setState(current => (current.key === remoteKey && current.uri === null ? current : { key: remoteKey, uri: null })); });
     return () => { active = false; };
-  }, [remoteKey, food.photoId, food.generatedSpriteKey, owner]);
-  const source = uri ?? (!food.photoId && !food.generatedSpriteKey ? food.image : undefined);
+  }, [remoteKey, food.photoId, spriteKey, owner]);
+  const source = uri ?? (!food.photoId && !spriteKey ? food.image : undefined);
   if (!source) {
-    if (food.generatedImagePending && !food.photoId && !food.image) {
+    if (!localSprite && food.generatedImagePending && !food.photoId && !food.image) {
       return <View accessibilityLabel={'Creating food image for ' + food.name} style={{ width: size, height: size, borderRadius: 11, alignItems: 'center', justifyContent: 'center', gap: 3, backgroundColor: '#FFF4E5', paddingHorizontal: 3 }}>
         <ActivityIndicator size="small" color="#E86A33" />
         {size >= 48 && <Text numberOfLines={2} style={{ color: '#8A5A3B', fontSize: 7.5, lineHeight: 9, fontWeight: '800', textAlign: 'center' }}>Creating food image…</Text>}
@@ -111,7 +116,7 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
         key={remoteKey || undefined}
         uri={source}
         onLoad={() => {
-          if (food.generatedSpriteKey && !food.photoId && !wasCachedRef.current) {
+          if (spriteKey && !food.photoId && !wasCachedRef.current) {
             wasCachedRef.current = true;
             animRef.current?.stop();
             opacity.setValue(0);
@@ -139,6 +144,7 @@ export default React.memo(PrivateMealPhoto, (previous, next) => (
   previous.food.generatedSpriteKey === next.food.generatedSpriteKey &&
   previous.food.generatedImagePending === next.food.generatedImagePending &&
   previous.food.category === next.food.category &&
+  previous.food.scanFoodType === next.food.scanFoodType &&
   previous.food.brand === next.food.brand &&
   previous.food.barcode === next.food.barcode
 ));

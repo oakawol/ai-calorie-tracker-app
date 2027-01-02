@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readCoachDictationUri, startCoachDictation, stopCoachDictation } from '../shared/coachDictation';
-import { ActivityIndicator, AppState, Linking, Platform, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, Keyboard, Linking, Platform, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { registerCoachVoiceListener } from '../shared/coachVoiceListeners';
 import { beginLiveVoiceCapture, type LiveVoiceCapture } from '../shared/liveVoiceCapture';
@@ -129,6 +129,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   }, []);
   const addedRef = useRef(false);
   const editedRef = useRef(false);
+  const typedMealRef = useRef(false);
   const [permissionBlocked, setPermissionBlocked] = useState(false);
   const focusedRef = useRef(false);
   const generationRef = useRef(0);
@@ -237,6 +238,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     parseBusyRef.current = false;
     addedRef.current = false;
     editedRef.current = false;
+    typedMealRef.current = false;
     clearTimer();
     closeSocket();
     stopNative();
@@ -640,6 +642,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     generationRef.current = generation;
     cancelVoiceRequest();
     startRunRef.current = generation;
+    typedMealRef.current = false;
     clearAudio();
     finalRef.current = '';
     interimRef.current = '';
@@ -829,6 +832,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     const text = transcript.trim();
     if (!text || busy || parseBusyRef.current) return;
     parseBusyRef.current = true;
+    Keyboard.dismiss();
     const generation = generationRef.current;
     const request = new AbortController();
     voiceRequestRef.current = request;
@@ -837,7 +841,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     setError('');
     void hapticStrongSelection();
     try {
-      const result = await estimateVoiceMeal({ text, correction: editedRef.current }, request.signal);
+      const result = await estimateVoiceMeal({ text, correction: !typedMealRef.current && editedRef.current, ...(typedMealRef.current ? { typedMeal: true } : {}) }, request.signal);
       if (generation !== generationRef.current || !focusedRef.current) return;
       setEstimate(result);
       setTranscript(result.transcript || text);
@@ -870,15 +874,16 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   }, [parseTranscript, transcribeRecorded, transcript]);
 
   const foodFromEstimate = useCallback((result: ScannerEstimate): Food => {
-    const food = foodFromScannerEstimate(result, { kind: 'voice' });
+    const typedMeal = typedMealRef.current;
+    const food = foodFromScannerEstimate(result, { kind: typedMeal ? 'text' : 'voice' });
     return {
       ...food,
       id: `voice-${Date.now()}`,
-      transcript: result.transcript || transcript,
+      ...(!typedMeal ? { transcript: result.transcript || transcript } : {}),
       ...(result.brand && food.scanFoodType !== 'mixed' && food.scanFoodType !== 'home_meal'
         ? { category: 'Packaged food' }
         : {}),
-      ...(result.source_name && result.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts') ? { sourceName: result.source_name } : {}),
+      ...(!typedMeal && result.source_name && result.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts') ? { sourceName: result.source_name } : {}),
     };
   }, [transcript]);
 
@@ -953,7 +958,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       {header}
       <Text style={{ color: C.text, fontSize: 20, fontWeight: '900' }}>Check the words</Text>
       <View style={{ borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner, padding: 16, gap: 12 }}>
-        <Text style={s.sub}>What AI heard</Text>
+        <Text style={s.sub}>{typedMealRef.current ? 'Your meal' : 'What AI heard'}</Text>
         {editing ? <TextInput
           accessibilityLabel="Edit transcript"
           multiline
@@ -1064,6 +1069,8 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     />
     <Button title="Check typed meal" secondary disabled={busy || !typed.trim()} onPress={() => {
       void hapticStrongSelection();
+      Keyboard.dismiss();
+      typedMealRef.current = true;
       finalRef.current = typed.trim();
       editedRef.current = false;
       setTranscript(typed.trim());

@@ -444,11 +444,23 @@ export async function getFoodByBarcode(barcode: string, signal?: AbortSignal, op
   if (correctedHit) return correctedHit;
   const hit = cache[normalCacheKey(code)];
   if (usableCacheEntry(hit) && !hit.corrected) return hit.food;
-  const data = await request(`${BASE}/api/v2/product/${encodeURIComponent(code)}.json?fields=${FIELDS}`, signal);
-  if (data.status !== 1) throw new BarcodeNotFoundError(code);
-  const food = normalizeProduct(data.product);
-  if (!food) {
-    throw new BarcodeNotFoundError(code, 'Product found, but nutrition is incomplete on the label data. Add it from the packet label.');
+  let food: Food;
+  try {
+    const data = await request(`${BASE}/api/v2/product/${encodeURIComponent(code)}.json?fields=${FIELDS}`, signal);
+    if (data.status !== 1) throw new BarcodeNotFoundError(code);
+    const normalized = normalizeProduct(data.product);
+    if (!normalized) {
+      throw new BarcodeNotFoundError(code, 'Product found, but nutrition is incomplete on the label data. Add it from the packet label.');
+    }
+    food = normalized;
+  } catch (error) {
+    if (signal?.aborted) throw new Error('Barcode lookup cancelled.');
+    // Honor any same-account correction queued during this lookup, even if
+    // the public label is missing or OFF is down. Never save a failed result.
+    const saved = await enqueueCacheWrite(async () => personalBarcodeFood(await readCache(), code, options.accountId));
+    if (signal?.aborted) throw new Error('Barcode lookup cancelled.');
+    if (saved) return saved;
+    throw error;
   }
   const result = { ...food, barcode: code, source: 'barcode' as const };
   // A correction may have been saved while OFF was responding. Recheck
