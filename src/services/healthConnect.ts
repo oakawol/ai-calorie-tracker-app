@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { sha256 } from '../../shared/sha256';
 import {
-  bucketSkeleton, deriveWalkingSessions, fillZeroStepBuckets, intervalValueForWindow, mergeBucketValues,
+  bucketSkeleton, deriveWalkingSessions, intervalValueForWindow, mergeBucketValues,
   paceMinPerKm, stepsRangeWindow, sumNullable,
   type IntervalValueInput, type StepRecordInput, type StepsDetail, type StepsRange, type WalkingSession,
 } from '../../shared/stepsDetail';
@@ -528,6 +528,10 @@ export function friendlyOriginLabel(origin?: string | null): string | null {
   if (!origin) return null;
   if (ORIGIN_LABELS[origin]) return ORIGIN_LABELS[origin];
   const lower = origin.toLowerCase();
+  // Health Connect on-device steps used "android" before June 2026 and
+  // now use an app-scoped synthetic package name. Attribute both safely
+  // without exposing a device/app identifier or assuming they are Fit.
+  if (lower === 'android' || lower.startsWith('com.android.healthconnect.phone.')) return 'Your phone';
   if (lower.includes('shealth') || lower.includes('samsung') || lower.includes('com.sec.')) return 'Samsung Health';
   if (lower.includes('fitness') || lower.includes('google')) return 'Google Fit';
   if (lower.includes('fitbit')) return 'Fitbit';
@@ -586,7 +590,7 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
     } catch { return null; }
   };
 
-  const [stepGroups, distanceGroups, energyGroups, stepRecords, distanceRecords, energyRecords, exerciseRecords] = await Promise.all([
+  const [stepGroupsResult, distanceGroups, energyGroups, stepRecords, distanceRecords, energyRecords, exerciseRecords, windowSteps] = await Promise.all([
     canSteps ? grouped('Steps') : Promise.resolve([]),
     canDistance ? grouped('Distance') : Promise.resolve(null),
     canEnergy ? grouped('ActiveCaloriesBurned') : Promise.resolve(null),
@@ -594,14 +598,18 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
     canDistance ? readAllRecords(module, 'Distance', window.start, window.end, 10000).catch(() => null) : Promise.resolve(null),
     canEnergy ? readAllRecords(module, 'ActiveCaloriesBurned', window.start, window.end, 10000).catch(() => null) : Promise.resolve(null),
     canExercise ? readAllRecords(module, 'ExerciseSession', window.start, window.end, 500).catch(() => null) : Promise.resolve(null),
+    // Match the exact whole-window aggregate used by the daily Home card.
+    // Summed chart buckets can differ from the provider's unified total.
+    canSteps ? module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(window.start, window.end) }).catch(() => null) : Promise.resolve(null),
   ]);
-  if (stepGroups === null) throw new Error('Health Connect could not load step history. Try Sync Health Connect in Profile.');
+  const stepGroups = stepGroupsResult ?? [];
   if (stepRecords?.truncated) notes.push('Step records were capped for this range, so derived sessions may miss the oldest walks. Totals still come from Health Connect aggregates.');
   if (distanceRecords?.truncated || energyRecords?.truncated || exerciseRecords?.truncated) {
     notes.push('Some session records were capped for this range, so the oldest sessions may be missing here. Totals still come from Health Connect aggregates.');
   }
 
   const sources = new Set<string>();
+  for (const origin of windowSteps?.dataOrigins ?? []) { const label = originLabel(origin); if (label) sources.add(label); }
   for (const group of [...stepGroups, ...(distanceGroups ?? []), ...(energyGroups ?? [])]) {
     for (const origin of group.result.dataOrigins ?? []) { const label = originLabel(origin); if (label) sources.add(label); }
   }
@@ -611,16 +619,16 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
     source: originLabel(record.metadata?.dataOrigin),
     origin: record.metadata?.dataOrigin ?? null,
   }));
-  // Without raw records, an originless aggregate zero does not prove
-  // that steps were measured. A failed raw read is no more evidence
-  // than a successful empty one. Keep positive and sourced zeros.
+  // A whole-window zero without origins is ambiguous. As on Home,
+  // a real in-window record corroborates the native result; its count
+  // is not added to the result.
   const startMs = window.start.getTime();
   const endMs = window.end.getTime();
   const haveRawSteps = stepInputs.some(row => Number.isFinite(row.count) && row.count >= 0
     && row.end > row.start && row.start < endMs && row.end > startMs);
   let stepBuckets = mergeBucketValues(skeleton, stepGroups.map(g => ({
     start: Date.parse(g.startTime), end: Date.parse(g.endTime),
-    value: haveRawSteps ? nonnegative(g.result.COUNT_TOTAL) : knownAggregateValue(g.result.COUNT_TOTAL, g.result.dataOrigins),
+    value: knownAggregateValue(g.result.COUNT_TOTAL, g.result.dataOrigins),
   })));
   const distanceBuckets = mergeBucketValues(skeleton, (distanceGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: knownAggregateValue(g.result.DISTANCE?.inMeters, g.result.dataOrigins) })));
   const energyBuckets = mergeBucketValues(skeleton, (energyGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: knownAggregateValue(g.result.ACTIVE_CALORIES_TOTAL?.inKilocalories, g.result.dataOrigins) })));
@@ -632,12 +640,30 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
   }));
 
   const aggregateStepTotal = sumNullable(stepBuckets);
+  // Prefer the native full-window aggregate for the headline. Raw
+  // samples belong to the derived walking sessions below: reconstructing
+  // a zero/empty total from raw records could restore steps the provider
+  // excluded under the user's Activity data-source priorities.
+  const windowTotal = knownAggregateValue(windowSteps?.COUNT_TOTAL, windowSteps?.dataOrigins)
+    ?? (windowSteps?.COUNT_TOTAL === 0 && haveRawSteps ? 0 : null);
+  if (stepGroupsResult === null && windowTotal === null) {
+    throw new Error('Health Connect could not load step history. Try Sync Health Connect in Profile.');
+  }
+  const totalSteps = canSteps ? windowTotal ?? aggregateStepTotal : null;
   if (!canSteps) {
     stepBuckets = skeleton.map(() => null);
   } else if (stepRecords && stepRecords.records.length === 0) {
     // A successful aggregate is authoritative even when the raw read is empty.
-    notes.push(aggregateStepTotal === null ? 'Health Connect returned no step records for this range so steps are unknown.' : 'Health Connect returned aggregate steps but no raw step records; derived walking sessions are unavailable.');
-  } else if (haveRawSteps && !aggregateStepTotal) stepBuckets = fillZeroStepBuckets(stepBuckets, skeleton, stepInputs);
+    notes.push(totalSteps === null ? 'Health Connect returned no step records for this range so steps are unknown.' : 'Health Connect returned aggregate steps but no raw step records; derived walking sessions are unavailable.');
+  }
+  if (canSteps && windowTotal !== null && aggregateStepTotal !== windowTotal) {
+    notes.push('The step total comes from the full Health Connect range. The chart uses its separate hourly or daily aggregates, which may differ.');
+  } else if (canSteps && windowTotal === null && aggregateStepTotal !== null) {
+    notes.push('The full Health Connect step total was unavailable. The shown total uses its native chart buckets.');
+  }
+  if (canSteps && (windowSteps?.dataOrigins ?? []).some(origin => originLabel(origin) === 'Your phone')) {
+    notes.push('Health Connect includes on-device steps and any other contributing sources according to your Activity data-source priorities. A separate fitness app can show a different total.');
+  }
   buckets.forEach((bucket, i) => { bucket.steps = stepBuckets[i] ?? null; });
   const distanceInputs: IntervalValueInput[] = (distanceRecords?.records ?? []).map(record => ({
     start: Date.parse(record.startTime), end: Date.parse(record.endTime), value: record.distance.inMeters,
@@ -701,7 +727,7 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
 
   return {
     range, start: window.start.toISOString(), end: window.end.toISOString(), buckets, sessions,
-    totalSteps: sumNullable(stepBuckets),
+    totalSteps,
     totalDistanceMeters: sumNullable(distanceBuckets),
     totalActiveCalories: sumNullable(energyBuckets),
     sources: [...sources].sort(),

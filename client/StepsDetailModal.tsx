@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Footprints from 'lucide-react-native/icons/footprints';
@@ -124,6 +124,20 @@ const SessionRow = React.memo(function SessionRow({ session, unitSystem }: { ses
   </View>;
 });
 
+// Cache only the three range snapshots within this open sheet, never across
+// accounts, closing/reopening, or calendar days. Short revisits need no new
+// native provider query, and a cold range still gets a stable skeleton.
+const RANGE_CACHE_MS = 30_000;
+type DetailVisit = { owner?: string; day: string; visible: boolean };
+type RangeSnapshot = {
+  detail: StepsDetail | null;
+  loading: boolean;
+  error: string;
+  loadedAt: number;
+  request?: symbol;
+};
+type DetailCache = { visit: DetailVisit; ranges: Partial<Record<StepsRange, RangeSnapshot>> };
+
 export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }: {
   visible: boolean;
   onClose: () => void;
@@ -135,70 +149,79 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   const n = useNutritionPick(['appSettings']);
   const unitSystem = n.appSettings.unitSystem;
   const [range, setRange] = useState<StepsRange>('day');
-  const [rawDetail, setDetail] = useState<StepsDetail | null>(null);
-  const [detailOwner, setDetailOwner] = useState<string | undefined>(owner);
-  const [settledRange, setSettledRange] = useState<StepsRange | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
   const [selected, setSelected] = useState<number | null>(null);
   const [reload, setReload] = useState(0);
   const [sheetMounted, setSheetMounted] = useState(visible);
   useEffect(() => { if (visible) setSheetMounted(true); }, [visible]);
-  const loadRequestRef = useRef(0);
-  const previousOwnerRef = useRef<string | undefined>(owner);
-
-  useEffect(() => {
-    if (previousOwnerRef.current === owner) return;
-    previousOwnerRef.current = owner;
-    loadRequestRef.current += 1;
-    setDetail(null);
-    setDetailOwner(owner);
-    setSettledRange(null);
-    setSelected(null);
-    setError('');
-  }, [owner]);
+  const day = localDate();
+  const visit = useMemo<DetailVisit>(() => ({ owner, day, visible }), [owner, day, visible]);
+  const visitRef = useRef<DetailVisit | null>(visit);
+  const [cache, setCache] = useState<DetailCache>(() => ({ visit, ranges: {} }));
+  const cacheRef = useRef(cache);
+  useLayoutEffect(() => {
+    visitRef.current = visit;
+    // Scope change invalidates even an A→B→A visit and any old read.
+    if (cacheRef.current.visit !== visit) {
+      const next = { visit, ranges: {} };
+      cacheRef.current = next;
+      setCache(next);
+      setSelected(null);
+    }
+    return () => {
+      if (visitRef.current === visit) visitRef.current = null;
+    };
+  }, [visit]);
 
   const load = useCallback(async () => {
-    // Range taps can race: only the latest request may publish, so a slow
-    // week read never overwrites the month view (or the reverse).
-    const request = ++loadRequestRef.current;
-    const requestedOwner = owner;
-    setLoading(true); setError('');
+    const isCurrent = () => visit.visible && visitRef.current === visit && localDate() === visit.day;
+    if (!isCurrent()) return;
+    const prior = cacheRef.current.ranges[range];
+    if (prior?.loading) return; // rapid Day→Week→Day joins the same pending read
+    if (prior?.detail && !prior.error && Date.now() - prior.loadedAt < RANGE_CACHE_MS) return;
+
+    const request = Symbol('steps-range');
+    const publish = (ranges: DetailCache['ranges']) => {
+      if (!isCurrent()) return;
+      const next = { visit, ranges };
+      cacheRef.current = next;
+      setCache(current => isCurrent() ? next : current);
+    };
+    publish({ ...cacheRef.current.ranges, [range]: {
+      detail: prior?.detail ?? null, loading: true, error: '', loadedAt: prior?.loadedAt ?? 0, request,
+    } });
+    const ownsRequest = () => isCurrent() && cacheRef.current.ranges[range]?.request === request;
     try {
-      const result = await readStepsDetail(range, requestedOwner);
-      if (request !== loadRequestRef.current) return;
-      setDetail(result);
-      setDetailOwner(requestedOwner);
-      setSelected(null);
-    } catch (e) {
-      if (request !== loadRequestRef.current) return;
-      setDetail(null);
-      setDetailOwner(requestedOwner);
-      setError(e instanceof Error ? e.message : `${HEALTH_PROVIDER_NAME} steps could not load.`);
-    } finally {
-      if (request === loadRequestRef.current) {
-        setSettledRange(range);
-        setLoading(false);
+      const detail = await readStepsDetail(range, visit.owner);
+      if (!ownsRequest()) return;
+      if (detail && detail.range !== range) throw new Error('Steps range changed. Please try again.');
+      const snapshot: RangeSnapshot = { detail, loading: false, error: '', loadedAt: Date.now() };
+      if (!detail) {
+        // Disconnection applies to all ranges. Drop the old snapshots and
+        // pending request identities rather than displaying revoked data.
+        publish({ day: snapshot, week: snapshot, month: snapshot });
+      } else {
+        publish({ ...cacheRef.current.ranges, [range]: snapshot });
       }
+    } catch (e) {
+      if (!ownsRequest()) return;
+      publish({ ...cacheRef.current.ranges, [range]: {
+        detail: prior?.detail ?? null, loading: false, loadedAt: prior?.loadedAt ?? 0,
+        error: e instanceof Error ? e.message : `${HEALTH_PROVIDER_NAME} steps could not load.`,
+      } });
     }
-  }, [range, owner]);
+  }, [range, visit]);
 
   useEffect(() => {
-    if (!visible) {
-      loadRequestRef.current += 1;
-      return;
-    }
-    void load();
-    return () => {
-      loadRequestRef.current += 1;
-    };
+    if (visible) void load();
   }, [visible, load, reload]);
 
-  // The picker updates before its effect starts the new read. Never paint
-  // another range's chart, disconnected message, or error under that label.
-  const visibleLoaded = detailOwner === owner && settledRange === range;
-  const detail = visibleLoaded && rawDetail?.range === range ? rawDetail : null;
-  const visibleError = visibleLoaded ? error : '';
+  // A range's cached chart is painted immediately under its own label.
+  // No old-range chart or account data can flash beneath a newly selected tab.
+  const snapshot = cache.visit === visit ? cache.ranges[range] : undefined;
+  const detail = snapshot?.detail?.range === range ? snapshot.detail : null;
+  const loading = !snapshot || snapshot.loading;
+  const visibleError = snapshot?.error ?? '';
+  const visibleLoaded = Boolean(snapshot && !snapshot.loading);
 
   const maxBucket = useMemo(
     () => Math.max(1, ...(detail?.buckets.map(b => b.steps ?? 0) ?? [1])),
@@ -216,13 +239,13 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   return sheetMounted ? <Modal visible={visible} transparent statusBarTranslucent animationType="slide" onRequestClose={onClose}>
     <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.48)' }}>
       <FeedbackPressable feedback={false} accessibilityLabel="Close steps detail" onPress={onClose} style={StyleSheet.absoluteFill} />
-      <View style={{ overflow: 'hidden', backgroundColor: glass.surfaceStrong, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: StyleSheet.hairlineWidth, borderColor: glass.border, maxHeight: '92%', paddingTop: 14 }}>
+      <View style={{ overflow: 'hidden', backgroundColor: glass.surfaceStrong, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: StyleSheet.hairlineWidth, borderColor: glass.border, height: '92%', maxHeight: '92%', paddingTop: 14 }}>
         <GuardedBlurView intensity={65} tint={glass.dark ? 'dark' : 'light'} fallbackColor={glass.surfaceStrong} />
         <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: glass.border, marginBottom: 12 }} />
         <View style={[s.row, { paddingHorizontal: 22, paddingBottom: 12 }]}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text style={{ color: C.text, fontSize: 21, lineHeight: 27, fontWeight: '900', includeFontPadding: true }}>Steps detail</Text>
-            <Text numberOfLines={2} style={[s.sub, { fontSize: 12, lineHeight: 18 }]}>
+            <Text numberOfLines={2} style={[s.sub, { fontSize: 12, lineHeight: 18, minHeight: 36 }]}>
               {detail
                 ? `${sourceLine(detail)} · synced ${dayLabel(detail.syncedAt).toLowerCase()} ${timeLabel(detail.syncedAt)}`
                 : `Real data from ${HEALTH_PROVIDER_NAME} only`}
@@ -239,26 +262,26 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
             const active = range === item.id;
             return <FeedbackPressable key={item.id} accessibilityRole="button" accessibilityLabel={`Show ${item.label.toLowerCase()} steps`}
               accessibilityState={{ selected: active }}
-              onPress={() => { if (range !== item.id) void hapticStrongSelection(); setRange(item.id); }}
+              onPress={() => { if (range !== item.id) { void hapticStrongSelection(); setSelected(null); setRange(item.id); } }}
               style={{ flex: 1, borderRadius: 12, paddingVertical: 10, alignItems: 'center', backgroundColor: active ? C.coral : 'transparent', borderWidth: 1, borderColor: active ? C.coral : 'transparent' }}>
               <Text style={{ color: active ? C.onAccent : C.muted, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{item.label}</Text>
             </FeedbackPressable>;
           })}
         </View>
 
-        <ScrollView contentContainerStyle={{ padding: 22, paddingTop: 16, gap: 14 }}>
+        <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 22, paddingTop: 16, gap: 14 }}>
           {!detail && (loading || !visibleLoaded) ? (
             <View style={{ gap: 12, paddingVertical: 14 }}>
-              <View style={{ width: '44%', height: 30, borderRadius: 10, backgroundColor: glass.inner }} />
-              <View style={{ width: '68%', height: 14, borderRadius: 7, backgroundColor: glass.inner }} />
+              <View style={{ width: '44%', height: 30, borderRadius: 10, backgroundColor: C.cardInner }} />
+              <View style={{ width: '68%', height: 14, borderRadius: 7, backgroundColor: C.cardInner }} />
               <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, height: 120, marginTop: 8 }}>
                 {[38, 64, 48, 86, 56, 72, 42, 60].map((pct, i) => (
-                  <View key={i} style={{ flex: 1, height: `${pct}%`, borderRadius: 8, backgroundColor: glass.inner }} />
+                  <View key={i} style={{ flex: 1, height: `${pct}%`, borderRadius: 8, backgroundColor: C.line }} />
                 ))}
               </View>
               <Text style={[s.sub, { textAlign: 'center', marginTop: 4 }]}>Loading steps from {HEALTH_PROVIDER_NAME}…</Text>
             </View>
-          ) : visibleError ? (
+          ) : visibleError && !detail ? (
             <View style={{ gap: 12 }}>
               <Text accessibilityRole="alert" style={[s.sub, { lineHeight: 20 }]}>{visibleError}</Text>
               <Button title="Try again" secondary onPress={() => setReload(v => v + 1)} />
@@ -269,6 +292,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
             </Text>
           ) : detail ? <>
             {loading && <Text style={[s.sub, { fontSize: 12 }]}>Refreshing from {HEALTH_PROVIDER_NAME}…</Text>}
+            {!!visibleError && <View style={{ gap: 6 }}><Text accessibilityRole="alert" style={[s.sub, { lineHeight: 18 }]}>Could not refresh. Showing last loaded data.</Text><Button title="Try again" secondary onPress={() => setReload(v => v + 1)} /></View>}
             <View style={{ gap: 6 }}>
               <Text style={{ color: C.text, fontSize: 34, fontWeight: '900' }}>
                 {detail.totalSteps === null ? 'Unknown' : NUMBER_FORMAT.format(detail.totalSteps)}
@@ -288,6 +312,10 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
             {detail.totalSteps === null ? (
               <Text style={[s.sub, { lineHeight: 20 }]}>
                 {HEALTH_PROVIDER_NAME} returned no steps for this range. Check the permission in Profile and reconnect if needed.
+              </Text>
+            ) : !detail.buckets.some(bucket => bucket.steps !== null) ? (
+              <Text style={[s.sub, { lineHeight: 20 }]}>
+                {detailRange === 'day' ? 'Hourly' : 'Daily'} breakdown is unavailable. The total above is from {HEALTH_PROVIDER_NAME}.
               </Text>
             ) : (
               <View style={{ gap: 8, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
