@@ -41,8 +41,8 @@ import { Button, C, Card, Page, Progress, s } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { AnimatedRing, FeedbackBanner, FeedbackPressable, PopValue } from '../Motion';
 import { useMotionAppState, useReducedMotion } from '../motionEnvironment';
-import { formatDistanceKm, formatWaterPairMl, homeNutrientValues } from '../../shared/appSettingsLogic';
-import { formatMacroPair } from '../../shared/macroFormat';
+import { formatDistanceKm, formatWaterPairMl } from '../../shared/appSettingsLogic';
+import { formatMacroGrams, formatMacroPair } from '../../shared/macroFormat';
 import { playCelebrationChime } from '../../src/utils/sounds';
 
 type CelebrationVisit = { owner: string | undefined; today: string; visible: boolean };
@@ -314,7 +314,6 @@ export default function TodayScreen() {
       ? ' Low nutrients: ' + micros.low.map(row => row.label + ' '
         + (row.estimated ? 'estimated ' : '') + microPercentSpokenLabel(row.exactPct, !row.estimated && row.coveragePct < 100)).join(', ') + '.'
       : ''), [insightsOpen, micros]);
-  const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, { ...goal, fiber: fiberGoal }, micros.rows, total), [entries, fiberGoal, goal, micros.rows, n.appSettings.homeNutrients, total]);
   const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;
   const steps = resolveTodaySteps({ connected: healthConnected, summaryLoaded: healthSummary !== null, summarySteps: healthSummary?.steps ?? null });
   const burn = useMemo(() => {
@@ -427,27 +426,15 @@ export default function TodayScreen() {
   const zoneLabel = n.profile.goal === 'gain' ? 'Muscle Gain Zone' : n.profile.goal === 'maintain' ? 'Maintenance Zone' : 'Fat Loss Zone';
   const zoneMax = Math.max(goal.calories * 1.25, total.calories * 1.05, 1);
   const fiberRow = micros.rows.find(row => row.key === 'fiber_g');
-  const fiberDisplay = entries.length && fiberRow && !fiberRow.known
-    ? 'Unknown / ' + fiberGoal + ' g'
-    : formatMacroPair(micros.fiberG, fiberGoal, Boolean(fiberRow?.known && fiberRow.coveragePct < 100));
-  const sugarRow = micros.rows.find(row => row.key === 'sugar_g');
-  const sugarDisplay = entries.length && sugarRow && !sugarRow.known
-    ? 'Unknown / 50 g'
-    : formatMacroPair(micros.sugarG, 50, Boolean(sugarRow?.known && sugarRow.coveragePct < 100));
-  const homeMacros = [
-    [
-      ['Protein', total.protein, goal.protein, C.peach, formatMacroPair(total.protein, goal.protein)],
-      ['Fiber', micros.fiberG, fiberGoal, C.green, fiberDisplay],
-    ],
-    [
-      ['Carbs', total.carbs, goal.carbs, C.blue, formatMacroPair(total.carbs, goal.carbs)],
-      ['Fats', total.fat, goal.fat, C.yellow, formatMacroPair(total.fat, goal.fat)],
-    ],
-    [
-      ['Sugar', micros.sugarG, 50, C.pink, sugarDisplay],
-      ['Water', waterTotal, waterGoal, C.blue, (waterFloor ? '≥' : '') + formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit)],
-    ],
-  ] as const;
+  const fiberMissing = entries.length > 0 && !fiberRow?.known;
+  const fiberPartial = Boolean(entries.length && fiberRow?.known && fiberRow.coveragePct < 100);
+  const fiberEstimated = Boolean(fiberRow?.estimated);
+  const setSelectedDate = n.setSelectedDate;
+  const openDailyNutrients = useCallback(() => {
+    void hapticTabSelect();
+    setSelectedDate(today);
+    router.navigate('/log' as never);
+  }, [setSelectedDate, today]);
 
   const go = (path: '/log' | '/profile') => { void hapticTabSelect(); if (path === '/log') n.setSelectedDate(today); router.navigate(path as never); };
   const openSteps = useCallback(() => setOpening({ visit: sheetVisit, kind: 'steps' }), [sheetVisit]);
@@ -465,11 +452,10 @@ export default function TodayScreen() {
         distanceKm={steps === null ? null : steps === 0 ? 0 : stepsDistanceKm(steps, n.profile.height)} onPress={openSteps} unitSystem={n.appSettings.unitSystem} showConnect={showHealthConnectLine(healthConnected)} />
       <FestivalHomeDecoration date={clock.date} active={focused && appState === 'active'} />
 
-      <Card style={{ alignItems: 'center', gap: 18, paddingTop: 20, borderRadius: 24 }}>
+      <Card style={{ alignItems: 'center', gap: 12, paddingTop: 16, borderRadius: 24 }}>
         <View style={[s.row, { width: '100%', alignItems: 'center' }]}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text accessibilityRole="header" style={[s.label, { color: C.text, fontSize: 21, lineHeight: 28, fontWeight: '700', letterSpacing: -0.5 }]}>Energy balance</Text>
-            <Text style={[s.eyebrow, { color: C.muted, lineHeight: 17, letterSpacing: 0.5 }]}>TODAY CALORIES</Text>
           </View>
           <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open Nutrition for today" onPress={() => go('/log')} style={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center', backgroundColor: 'transparent', borderRadius: 22 }}>
             <ChevronRight color={C.muted} size={20} />
@@ -477,43 +463,19 @@ export default function TodayScreen() {
         </View>
         <CalorieRing consumed={total.calories} goal={goal.calories} dateKey={today} />
         <View style={{ width: '100%', flexDirection: 'row', paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.line }}>
-          {([['Eaten', Math.round(total.calories).toLocaleString() + ' kcal', C.blue], ['Target', goal.calories.toLocaleString() + ' kcal', C.orange], [left >= 0 ? 'Left' : 'Over', Math.abs(left).toLocaleString() + ' kcal', left >= 0 ? C.green : C.danger]] as const).map(([label, value, color], index) => (
-            <View key={label} style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 3, paddingVertical: 6, paddingHorizontal: 4, borderLeftWidth: index ? StyleSheet.hairlineWidth : 0, borderColor: C.line }}>
-              <Text numberOfLines={1} style={[s.sub, { fontSize: 11, lineHeight: 15, fontWeight: '600' }]}>{label}</Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color: label === 'Left' || label === 'Over' ? color : C.text, fontSize: 14, lineHeight: 19, fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{value}</Text>
-            </View>
-          ))}
-        </View>
-        <View style={{ width: '100%', gap: 10, paddingTop: 2 }}>
-          <Text accessibilityRole="header" style={[s.label, { fontSize: 16 }]}>Nutrients</Text>
-          <View>
-            {/* Equal-width rows keep both cells measured at their final width.
-                Let a long value wrap instead of independently shrinking its
-                font on iOS (or clipping it at larger accessibility sizes). */}
-            {homeMacros.map(row => (
-              <View key={row[0][0]} style={{ flexDirection: 'row', gap: 12, alignItems: 'stretch' }}>
-                {row.map(([label, value, target, color, display]) => (
-                  <View key={label} style={{ flex: 1, minWidth: 0, minHeight: 68, justifyContent: 'space-between', paddingVertical: 8, gap: 5, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.line }}>
-                    <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12, fontWeight: '600' }}>{label}</Text>
-                    <Text style={{ color: C.text, fontSize: 15, lineHeight: 20, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{display}</Text>
-                    <Progress value={target ? value / target : 0} color={color} />
-                  </View>
-                ))}
-              </View>
-            ))}
-          </View>
-          {extraNutrients.filter(item => !['Carbs', 'Fat', 'Sugar'].includes(item.label)).map(item => (
-            <View key={item.label} style={{ gap: 5 }}>
-              <View style={s.row}>
-                <Text style={{ color: C.text, fontSize: 13.5, fontWeight: '700' }}>{item.label}</Text>
-                <Text style={s.sub}>{item.display}</Text>
-              </View>
-              <Progress value={item.fraction} color={C.periwinkle} />
+          {([['Eaten', Math.round(total.calories).toLocaleString() + ' kcal'], ['Daily target', goal.calories.toLocaleString() + ' kcal']] as const).map(([label, value], index) => (
+            <View key={label} style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 4, paddingVertical: 6, paddingHorizontal: 4, borderLeftWidth: index ? StyleSheet.hairlineWidth : 0, borderColor: C.line }}>
+              <Text style={[s.sub, { fontSize: 12, lineHeight: 16, fontWeight: '600', textAlign: 'center' }]}>{label}</Text>
+              <Text style={{ color: C.text, fontSize: 17, lineHeight: 23, fontWeight: '700', fontVariant: ['tabular-nums'], textAlign: 'center' }}>{value}</Text>
             </View>
           ))}
         </View>
         {n.dynamicExtraCalories > 0 && <Text style={[s.sub, { textAlign: 'center' }]}>Dynamic Calories added {n.dynamicExtraCalories.toLocaleString()} kcal from real extra steps.</Text>}
       </Card>
+
+      <DailyNutrientsCard protein={total.protein} proteinGoal={goal.protein}
+        fiber={fiberMissing ? null : micros.fiberG} fiberGoal={fiberGoal}
+        fiberPartial={fiberPartial} fiberEstimated={fiberEstimated} onPress={openDailyNutrients} />
 
       <Deferred cacheKey="today-hydration-targets" minHeight={430}>
       <HydrationCard date={today} />
@@ -679,6 +641,51 @@ export default function TodayScreen() {
     </Modal>
   </>;
 }
+
+// Home is intentionally a glanceable summary. The full nutrient breakdown
+// (including sodium, sugar and other micros) remains in the Nutrition tab.
+const DailyNutrientsCard = React.memo(function DailyNutrientsCard({ protein, proteinGoal, fiber, fiberGoal, fiberPartial, fiberEstimated, onPress }: {
+  protein: number; proteinGoal: number; fiber: number | null; fiberGoal: number;
+  fiberPartial: boolean; fiberEstimated: boolean; onPress: () => void;
+}) {
+  useAppTheme();
+  const cells = [
+    { label: 'Protein', value: protein, goal: proteinGoal, color: C.peach },
+    { label: 'Fiber', value: fiber, goal: fiberGoal, color: C.green },
+  ] as const;
+  // Keep precision/provenance honest without crowding the prominent values
+  // with comparison symbols. A missing total must never look like zero.
+  const note = fiber === null || fiberPartial
+    ? fiberEstimated ? 'Fiber is estimated from incomplete food data.' : 'Some nutrition values are incomplete.'
+    : fiberEstimated ? 'Fiber is estimated.' : null;
+  return <Card style={{ borderRadius: 24, gap: 12 }}>
+    <View style={[s.row, { alignItems: 'center' }]}>
+      <Text accessibilityRole="header" style={[s.label, { flex: 1, minWidth: 0, fontSize: 18, lineHeight: 24 }]}>Daily nutrients</Text>
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="View all daily nutrients in Nutrition"
+        onPress={onPress} style={{ minHeight: 44, minWidth: 44, flexDirection: 'row', alignItems: 'center', gap: 4, justifyContent: 'flex-end' }}>
+        <Text style={[s.sub, { fontSize: 12, fontWeight: '600' }]}>View all</Text>
+        <ChevronRight color={C.muted} size={19} />
+      </FeedbackPressable>
+    </View>
+    <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: 12 }}>
+      {cells.map(({ label, value, goal, color }, index) => {
+        const fraction = value !== null && Number.isFinite(value) && Number.isFinite(goal) && goal > 0
+          ? Math.max(0, Math.min(1, value / goal)) : 0;
+        const display = value === null ? '—' : formatMacroGrams(value);
+        return <View key={label} style={{ flex: 1, minWidth: 0, gap: 7, borderLeftWidth: index ? StyleSheet.hairlineWidth : 0, borderColor: C.line, paddingLeft: index ? 12 : 0 }}>
+          <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600' }}>{label}</Text>
+          <Text style={{ color: C.text, fontSize: 24, lineHeight: 30, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{display}</Text>
+          <Text style={[s.sub, { fontSize: 12 }]}>of {formatMacroGrams(goal)}</Text>
+          <View accessibilityRole="progressbar" accessibilityLabel={label + ' goal progress'} accessibilityValue={{ text: value === null ? 'Not available' : display + ' of ' + formatMacroGrams(goal) + (label === 'Fiber' && (fiberPartial || fiberEstimated) ? ', incomplete or estimated' : '') }}
+            style={{ height: 6, borderRadius: 6, backgroundColor: C.cardInner, overflow: 'hidden' }}>
+            <View style={{ height: 6, width: `${fraction * 100}%`, backgroundColor: color, borderRadius: 6 }} />
+          </View>
+        </View>;
+      })}
+    </View>
+    {note && <Text style={[s.sub, { fontSize: 11, lineHeight: 15 }]}>{note}</Text>}
+  </Card>;
+});
 
 // Granular cards: each picks only the slices it renders, so a routine
 // toggle or a streak change no longer rerenders the whole Home screen.

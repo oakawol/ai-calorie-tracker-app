@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, PanResponder, Platform, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
-import Check from 'lucide-react-native/icons/check';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronUp from 'lucide-react-native/icons/chevron-up';
 import HeartHandshake from 'lucide-react-native/icons/heart-handshake';
@@ -12,7 +11,7 @@ import X from 'lucide-react-native/icons/x';
 import { useNutritionPick } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { getReminderSettings, setRemindersEnabled } from '../../src/services/notifications';
-import { ageFromDateOfBirth, formatWaterMl, HOME_NUTRIENT_PICKS, isValidClockTime, settingsSearchMatches } from '../../shared/appSettingsLogic';
+import { ageFromDateOfBirth, formatWaterMl, isValidClockTime, settingsSearchMatches } from '../../shared/appSettingsLogic';
 import { formatHeightDraft, heightDraftCm, mergeLateLoadedField, parseLocalPersonalInfo } from '../../shared/profileDrafts';
 import { playPopSound, setSoundSettings } from '../../src/utils/sounds';
 import ProfileAvatar from '../ProfileAvatar';
@@ -40,7 +39,6 @@ import { FeedbackBanner, FeedbackPressable, type FeedbackKind } from '../Motion'
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePullRefresh } from '../usePullRefresh';
 
-const HOME_NUTRIENTS: readonly string[] = HOME_NUTRIENT_PICKS;
 const OLD_LOCAL_KEY = 'oakawol.settings.local.v1';
 const localKey = (accountId?: string) => `oakawol.settings.local.v2.${sha256(accountId || 'guest').slice(0, 24)}`;
 
@@ -454,7 +452,6 @@ export default function SettingsScreen() {
   });
 
   const glassLabel = (ml: number) => formatWaterMl(ml, settings.waterUnit);
-  const selectedHomeNutrients = (Array.isArray(settings.homeNutrients) ? settings.homeNutrients : []).filter((item) => HOME_NUTRIENTS.includes(item));
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -643,35 +640,7 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Meals and water logged before this hour count toward the previous diary day.</Text>
 
               <Text style={[s.label, { color: C.text, marginTop: 8 }]}>Nutrition</Text>
-              <Text style={s.sub}>Home nutrients. Pick up to 2 extra nutrients to show on Home. Already on Home: calories, protein, fiber, carbs, fats, sugar and water.</Text>
-              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                {HOME_NUTRIENTS.map((nutrient) => {
-                  const selectedNutrients = selectedHomeNutrients;
-                  const active = selectedNutrients.includes(nutrient);
-                  return (
-                    <FeedbackPressable
-                      key={nutrient}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: active }}
-                      accessibilityLabel={`Home nutrient ${nutrient}`}
-                      onPress={() => {
-                        void hapticTabSelect();
-                        const next = active
-                          ? selectedNutrients.filter((item) => item !== nutrient)
-                          : selectedNutrients.length >= 2
-                            ? [...selectedNutrients.slice(1), nutrient]
-                            : [...selectedNutrients, nutrient];
-                        const ownerAtTap = n.user?.id;
-                        void n.updateAppSettings({ homeNutrients: next }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Home nutrients could not save.'); });
-                      }}
-                      style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 5 }, active && { backgroundColor: C.text, borderColor: C.text }]}
-                    >
-                      {active && <Check color={C.bg} size={13} />}
-                      <Text style={[s.pillText, active && { color: C.bg }]}>{nutrient}</Text>
-                    </FeedbackPressable>
-                  );
-                })}
-              </View>
+              <Text style={s.sub}>Home shows protein and fiber. View the full daily nutrient breakdown in the Nutrition tab.</Text>
               <ToggleRow
                 label="Dynamic Calories"
                 detail="Adjusts your eating target with daily steps and activity."
