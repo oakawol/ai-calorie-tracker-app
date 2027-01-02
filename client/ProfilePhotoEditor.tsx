@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Alert, Platform, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import type { CameraCapturedPicture } from 'expo-camera';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import Camera from 'lucide-react-native/icons/camera';
 import Crop from 'lucide-react-native/icons/crop';
@@ -10,10 +11,14 @@ import { useNutritionPick } from '../src/store';
 import { oracleCurrentUser, oracleDeleteProfilePhoto, oracleSessionToken, oracleUploadProfilePhoto } from '../src/lib/oracleAuth';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import ProfileAvatar from './ProfileAvatar';
+import ProfilePhotoCamera from './ProfilePhotoCamera';
 import { discardManipulatedPhoto, prepareOrientedPhoto } from '../src/services/preparePhoto';
 import { C, Card, s } from './ui';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { FeedbackPressable } from './Motion';
+
+type CameraRequest = { generation: number; resolve: (photo: CameraCapturedPicture | null) => void };
+type PhotoAsset = Pick<ImagePicker.ImagePickerAsset, 'uri' | 'width' | 'height' | 'exif'>;
 
 export default function ProfilePhotoEditor({ compact = false, embedded = false }: { compact?: boolean; embedded?: boolean }) {
   useAppTheme();
@@ -23,24 +28,36 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
   const userRef = useRef(n.user?.id);
   const generationRef = useRef(0);
   const workingRef = useRef(false);
+  const cameraRequestRef = useRef<CameraRequest | null>(null);
+  const [cameraRequest, setCameraRequest] = useState<CameraRequest | null>(null);
   if (userRef.current !== n.user?.id) {
     generationRef.current += 1;
     userRef.current = n.user?.id;
     workingRef.current = false;
   }
-  React.useEffect(() => () => { generationRef.current += 1; }, []);
+  React.useEffect(() => () => {
+    generationRef.current += 1;
+    cameraRequestRef.current?.resolve(null);
+    cameraRequestRef.current = null;
+  }, []);
   const latestPhotoRef = useRef(n.profile);
   latestPhotoRef.current = n.profile;
   const messageAccountRef = useRef(n.user?.id);
   React.useEffect(() => {
     if (messageAccountRef.current === n.user?.id) return;
     messageAccountRef.current = n.user?.id;
+    const pending = cameraRequestRef.current;
+    if (pending && pending.generation !== generationRef.current) {
+      cameraRequestRef.current = null;
+      pending.resolve(null);
+      setCameraRequest(null);
+    }
     setMessage('');
     setBusy(false);
   }, [n.user?.id]);
   const hasPhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);
 
-  const saveAsset = async (asset: ImagePicker.ImagePickerAsset, owner: string | undefined, token: string | undefined, current: () => boolean) => {
+  const saveAsset = async (asset: PhotoAsset, owner: string | undefined, token: string | undefined, current: () => boolean) => {
     if (!current()) return;
     const generated = new Set<string>();
     try {
@@ -106,6 +123,24 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
         if (!permission.granted) throw new Error(source === 'camera' ? 'Camera permission is off.' : 'Photo permission is off.');
       }
       if (!current()) return;
+      if (source === 'camera' && Platform.OS !== 'web') {
+        // The system picker does not provide the actual lens or a mirror
+        // option. Own this one capture so only the front lens is mirrored.
+        const photo = await new Promise<CameraCapturedPicture | null>(resolve => {
+          const request = { generation, resolve };
+          cameraRequestRef.current = request;
+          setCameraRequest(request);
+        });
+        if (photo) {
+          try {
+            if (current()) await saveAsset(photo, owner, token ?? undefined, current);
+          } finally {
+            // CameraView created this cache file for us, unlike gallery URIs.
+            await discardManipulatedPhoto(photo.uri, '');
+          }
+        }
+        return;
+      }
       const options: ImagePicker.ImagePickerOptions = {
         mediaTypes: ['images'],
         allowsEditing: true,
@@ -175,9 +210,22 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
     ]);
   };
 
+  const cameraModal = cameraRequest && cameraRequest.generation === generationRef.current ? (
+    <ProfilePhotoCamera onFinish={photo => {
+      if (cameraRequestRef.current !== cameraRequest) {
+        if (photo) void discardManipulatedPhoto(photo.uri, '');
+        return;
+      }
+      cameraRequestRef.current = null;
+      setCameraRequest(null);
+      cameraRequest.resolve(photo);
+    }} />
+  ) : null;
+
   if (embedded) {
     return (
       <View style={{ gap: 13 }}>
+        {cameraModal}
         <View style={{ alignItems: 'center', gap: 8, paddingTop: 2 }}>
           <View style={{ width: 112, height: 112, alignItems: 'center', justifyContent: 'center' }}>
             <View style={{ borderWidth: 3, borderColor: C.orange, borderRadius: 56, padding: 2 }}>
@@ -228,6 +276,7 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
   const Wrapper = Card;
   return (
     <Wrapper style={{ gap: 13 }}>
+      {cameraModal}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <ProfileAvatar
           name={n.profile.displayName}

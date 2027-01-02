@@ -19,6 +19,7 @@ import MoonStar from 'lucide-react-native/icons/moon-star';
 import Sparkles from 'lucide-react-native/icons/sparkles';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import HydrationCard, { waterIsFloor, waterTotalMl } from '../HydrationCard';
+import ActivityBurnCard from '../ActivityBurnCard';
 import Deferred from '../Deferred';
 import { LowChips, microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import { microPercentSpokenLabel, spokenMicroLabel } from '../../shared/microSummary';
@@ -187,7 +188,7 @@ export default function TodayScreen() {
   const reducedMotion = useReducedMotion();
   const focused = useIsFocused();
   const foreground = appState !== 'background' && appState !== 'inactive';
-  const [burnOpen, setBurnOpen] = useState(false);
+  const [burnOpen, setBurnOpen] = useState(true);
   const [insightsOpen, setInsightsOpen] = useState(false);
   // This tab can remain mounted across navigation or account switches. An
   // open sheet belongs to one visit (including A→B→A), not the tab forever.
@@ -563,35 +564,7 @@ export default function TodayScreen() {
           </Card>
         </FeedbackPressable>
 
-        <Card>
-          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Toggle minimum burn details" accessibilityState={{ expanded: burnOpen }}
-            onPress={() => { void hapticStrongSelection(); setBurnOpen(v => !v); }} style={[s.row, { flexWrap: 'wrap' }]}>
-            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <Text style={s.label}>Min burn today</Text>
-              <Text style={s.sub}>Grows with real steps and food eaten.</Text>
-            </View>
-            <Text style={{ color: C.text, fontSize: compact ? 21 : 24, lineHeight: 28, fontWeight: '800', includeFontPadding: true }}>{burn ? burn.total.toLocaleString() : 'Unknown'}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}> kcal</Text></Text>
-            {burnOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
-          </FeedbackPressable>
-          {burnOpen && (burn ? <View style={{ gap: 10 }}>
-            {([
-              ['Base BMR', burn.baseBmr.toLocaleString() + ' kcal', 'Resting body energy'],
-              ['NEAT buffer', burn.neatBuffer.toLocaleString() + ' kcal', '5% of BMR for everyday movement'],
-              ['Steps', steps === null ? 'Unknown' : burn.steps.toLocaleString() + ' kcal', steps === null ? (healthConnected ? 'Steps not read yet today' : 'Steps not connected yet') : steps.toLocaleString() + ' steps'],
-              ['TEF', burn.tef.toLocaleString() + ' kcal', 'Digestion energy from food eaten'],
-            ] as const).map(([label, value, note]) => <View key={label} style={s.row}>
-              <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                <Text style={{ color: C.text, fontSize: 14, fontWeight: '700' }}>{label}</Text>
-                <Text style={[s.sub, { fontSize: 11 }]}>{note}</Text>
-              </View>
-              <Text style={{ color: C.text, fontWeight: '800' }}>{value}</Text>
-            </View>)}
-            <View style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 10 }]}>
-              <Text style={{ color: C.text, fontWeight: '800' }}>Activity total</Text>
-              <Text style={{ color: C.blue, fontWeight: '800' }}>{steps === null ? 'Unknown' : burn.activity.toLocaleString() + ' kcal'}</Text>
-            </View>
-          </View> : <Text style={s.sub}>Complete your profile to see your burn breakdown.</Text>)}
-        </Card>
+        <ActivityBurnCard burn={burn} steps={steps} expanded={burnOpen} onToggle={() => { void hapticStrongSelection(); setBurnOpen(v => !v); }} />
       </>}
 
       <View style={{ flexDirection: 'row', gap: 12 }}>
